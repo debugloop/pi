@@ -1,7 +1,9 @@
 # Shared Pi configuration
 
-`_config/` is the editable Pi package. Every Pi install loads it from the
-checkout. Edit extensions, skills, or keybindings and run `/reload`.
+`_config/` is the editable Pi package. With `dotfiles.pi.checkout` set,
+edit extensions, skills, or keybindings there and run `/reload`. Without a
+checkout, Home Manager uses the pinned copy in the Nix store. Update the
+Pi pin and rebuild to pick up changes to that copy.
 Use a fresh launch to check startup settings.
 
 Home Manager links `_config/APPEND_SYSTEM.md` into the agent directory. It adds shared
