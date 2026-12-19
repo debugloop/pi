@@ -1,0 +1,8 @@
+[shorturls]
+gh = "github:{path}"
+[inputs.compound-engineering]
+url = "gh:EveryInc/compound-engineering-plugin/41216b7ec84816397f7d3d621bad2373f2fca974"
+type = "fetch"
+
+[inputs.nixpkgs]
+url = "gh:nixos/nixpkgs/nixos-unstable"
