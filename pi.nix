@@ -75,7 +75,7 @@ in {
     options.dotfiles.pi = {
       checkout = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
-        default = inputs.pi.checkout or null;
+        default = null;
         description = "Optional editable Pi repository root.";
       };
       settings = lib.mkOption {
