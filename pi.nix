@@ -19,7 +19,10 @@
       else sharedRoot;
     packages = import ./_pi-packages.nix {
       inherit pkgs;
-      inputs = import ./.tack;
+      inputs =
+        if inputs.pi ? compound-engineering
+        then inputs.pi
+        else import ./.tack;
     };
     profileText = ''
       export PI_SHARED_CONFIG_ROOT=${lib.escapeShellArg sharedRoot}
@@ -70,7 +73,7 @@
     options.dotfiles.pi = {
       checkout = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
-        default = null;
+        default = inputs.pi.checkout or null;
         description = "Optional editable Pi repository root.";
       };
       settings = lib.mkOption {
@@ -128,7 +131,10 @@
   perSystem = {pkgs, ...}: let
     shared = import ./_pi-packages.nix {
       inherit pkgs;
-      inputs = import ./.tack;
+      inputs =
+        if inputs.pi ? compound-engineering
+        then inputs.pi
+        else import ./.tack;
     };
   in {
     packages = {

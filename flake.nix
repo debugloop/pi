@@ -1,6 +1,6 @@
 {
-  outputs = _: let
-    pkgs = (import ./.tack).nixpkgs.legacyPackages.x86_64-linux;
+  outputs = args: let
+    pkgs = ((import ./.tack) {overrides = args.tackOverrides or {};}).nixpkgs.legacyPackages.x86_64-linux;
   in {
     formatter.x86_64-linux = pkgs.alejandra;
     flakeModules.default = import ./default.nix;
