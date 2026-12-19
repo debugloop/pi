@@ -1,4 +1,9 @@
-{inputs, ...}: {
+{inputs, ...}: let
+  pins =
+    if inputs.pi ? compound-engineering
+    then inputs.pi
+    else import ./.tack;
+in {
   flake.modules.homeManager.pi = {
     config,
     lib,
@@ -19,10 +24,7 @@
       else sharedRoot;
     packages = import ./_pi-packages.nix {
       inherit pkgs;
-      inputs =
-        if inputs.pi ? compound-engineering
-        then inputs.pi
-        else import ./.tack;
+      inputs = pins;
     };
     profileText = ''
       export PI_SHARED_CONFIG_ROOT=${lib.escapeShellArg sharedRoot}
@@ -131,10 +133,7 @@
   perSystem = {pkgs, ...}: let
     shared = import ./_pi-packages.nix {
       inherit pkgs;
-      inputs =
-        if inputs.pi ? compound-engineering
-        then inputs.pi
-        else import ./.tack;
+      inputs = pins;
     };
   in {
     packages = {
