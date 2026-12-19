@@ -86,6 +86,7 @@ export default async function (pi: ExtensionAPI) {
       assert.equal(existsSync(run.record_path), false);
       assert.equal(messages.length, 1, "shutdown must not wake a replacement session");
       assert.equal(editorFactory, undefined, "shutdown restores the previous editor");
+      console.log("background-jobs host tests passed");
       process.exitCode = 0;
     },
   });
