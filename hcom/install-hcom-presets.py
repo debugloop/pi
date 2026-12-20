@@ -11,7 +11,7 @@ import tomlkit
 
 config_path = Path(sys.argv[1])
 managed = tomlkit.parse(Path(sys.argv[2]).read_text())
-presets = managed["terminal"]["presets"]
+presets = managed.get("terminal", {}).get("presets", {})
 config_path.parent.mkdir(parents=True, exist_ok=True)
 # hcom uses this sibling lock for its own configuration changes.
 with Path(f"{config_path}.lock").open("a") as lock:
@@ -25,12 +25,13 @@ with Path(f"{config_path}.lock").open("a") as lock:
     except tomlkit.exceptions.ParseError:
         raise SystemExit("Cannot install hcom presets: config.toml contains invalid TOML.") from None
     document.setdefault("launch", tomlkit.table())["notes"] = managed["launch"]["notes"]
-    terminal = document.setdefault("terminal", tomlkit.table())
-    installed = terminal.setdefault("presets", tomlkit.table())
-    for name, preset in presets.items():
-        entry = installed.setdefault(name, tomlkit.table())
-        for key, value in preset.items():
-            entry[key] = value
+    if presets:
+        terminal = document.setdefault("terminal", tomlkit.table())
+        installed = terminal.setdefault("presets", tomlkit.table())
+        for name, preset in presets.items():
+            entry = installed.setdefault(name, tomlkit.table())
+            for key, value in preset.items():
+                entry[key] = value
     updated = tomlkit.dumps(document)
     if updated != source:
         descriptor, temporary = tempfile.mkstemp(prefix=".hcom-presets-", dir=config_path.parent)

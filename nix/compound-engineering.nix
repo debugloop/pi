@@ -5,6 +5,6 @@
   pkgs,
 }:
 pkgs.runCommand "compound-engineering" {nativeBuildInputs = [pkgs.python3];} ''
-  python3 ${./pi/compound-engineering/prepare.py} \
+  python3 ${../compound-engineering/prepare.py} \
     --source ${inputs.compound-engineering} --output "$out"
 ''

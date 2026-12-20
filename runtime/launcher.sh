@@ -1,3 +1,8 @@
+if [[ -n "${HCOM_LAUNCHED:-}" ]]; then
+  unset PI_CODING_AGENT_DIR
+fi
+export PI_PROFILE_LAUNCHER="$0"
+
 # Only interactive sessions join hcom. Utility commands keep their normal output.
 connect=1
 if [[ ! -t 0 || ! -t 1 || "${PI_SUBAGENT_CHILD:-}" == 1 ]]; then
@@ -24,7 +29,7 @@ for ((i=0; i<${#args[@]}; i++)); do
 done
 if ((connect)); then
   # The separator keeps Pi's --name and other options out of hcom's parser.
-  exec @hcom@ pi --run-here -- "$@"
+  exec "$PI_HCOM_COMMAND" pi --run-here -- "$@"
 fi
 unset "${!HCOM_@}"
-exec @pi@ "$@"
+exec "$PI_RUNTIME_BIN/pi" "$@"

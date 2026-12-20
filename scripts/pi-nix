@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Use the consumer's toolchain when supplied, without updating a local lock.
+set -euo pipefail
+case ${1:-} in
+  check) command=(flake check) ;;
+  develop|fmt) command=("$1") ;;
+  *) printf 'Usage: %s check|develop|fmt [args...]\n' "$0" >&2; exit 2 ;;
+esac
+shift
+options=(--no-write-lock-file)
+if [[ -n ${PI_NIXPKGS:-} ]]; then
+  options+=(--override-input nixpkgs "$PI_NIXPKGS")
+fi
+exec nix "${command[@]}" "${options[@]}" "$@"

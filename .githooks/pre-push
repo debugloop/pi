@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Git runs push hooks from the worktree root. Check the outgoing object, not
+# the files on disk: a dirty worktree may contain changes that mask failures.
+while read -r local_ref oid remote_ref _; do
+  [[ $remote_ref == refs/heads/main && $local_ref != '(delete)' ]] || continue
+  printf 'Checking Pi commit %s before pushing to main\n' "$oid" >&2
+  bash scripts/pi-nix check "git+file:.?allRefs=1&rev=$oid" </dev/null
+done

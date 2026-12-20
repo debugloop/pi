@@ -1,12 +1,36 @@
 # Shared Pi configuration
 
-`_config/` is the editable Pi package. With `dotfiles.pi.checkout` set,
-edit extensions, skills, or keybindings there and run `/reload`. Without a
-checkout, Home Manager uses the pinned copy in the Nix store. Update the
-Pi pin and rebuild to pick up changes to that copy.
-Use a fresh launch to check startup settings.
+## Install the package without Nix
 
-Home Manager links `_config/APPEND_SYSTEM.md` into the agent directory. It adds shared
+From the checkout, run `pi install "$PWD"`. Check the path with `pi list`.
+Pi loads extensions, skills and prompts directly from this directory. Run
+`/reload` after edits. This does not install hcom, external tools, global
+instructions or settings. Do not install the package twice if Home Manager
+already links it.
+
+## Install with Home Manager
+
+Import the module from the Pi flake. For example:
+
+```nix
+{ inputs, config, ... }: {
+  imports = [ inputs.pi.homeManagerModules.default ];
+  dotfiles.pi.checkout = "${config.home.homeDirectory}/code/pi";
+  dotfiles.hcom.enable = true;
+}
+```
+
+The standalone module leaves hcom off unless you enable it. The flake-parts
+adapter in `default.nix` keeps it on by default for existing dotfiles.
+`nix build .#pi .#hcom .#compound-engineering --no-link` builds the packages
+without installing the Home Manager configuration.
+
+Set `dotfiles.pi.checkout` to the absolute path of this checkout for live
+edits. Without a checkout, Home Manager uses the pinned copy in the Nix store.
+Update the Pi pin and rebuild to change that copy. Start a new session to
+check startup settings.
+
+Home Manager links `APPEND_SYSTEM.md` into the agent directory. It adds shared
 behavior to Pi's default prompt. Keep host and workflow instructions in
 `AGENTS.md` or the relevant skill. After the first activation, run `/reload`
 in each open Pi session. A trusted project's `.pi/APPEND_SYSTEM.md` takes
@@ -17,9 +41,10 @@ A host can supply an optional overlay with its own settings,
 resources, and launch environment in the same install. Other hosts get the
 general setup from this directory. There is no profile selection at run time.
 
-Home Manager merges `_config/settings.json` with `dotfiles.pi.settings` at
+Home Manager merges `settings.json` with `dotfiles.pi.settings` at
 evaluation time. Overlay lists replace shared lists. Activation seeds
-`~/.pi/agent/settings.json` only when missing. Pi saves preferences there.
+`~/.pi/agent/settings.json` only when missing. It moves a broken link to
+`settings.json.dangling` first. Pi saves preferences in the writable file.
 Promote selected changes into the defaults by hand. To reset, stop Pi,
 move the runtime file aside and reactivate Home Manager.
 
@@ -32,9 +57,29 @@ it displays the repository name for each pull request.
 The agent directory holds credentials, sessions, memory, and the hcom bus.
 NixOS persists it under `~/.pi`. Overlay skills load from Pi packages, so this module no longer installs them to `~/.agents/skills`.
 
+## Development
+
+Run these commands from the checkout:
+
+```sh
+./scripts/pi-nix develop              # Install the Git hook on shell entry
+./scripts/pi-nix check                # Run the Pi flake checks
+./scripts/pi-nix fmt -- path/to/file  # Format selected files
+```
+
+You can also install the hook with `bash scripts/install-hooks.sh`. It does
+not replace an existing hook setup. The hook checks the outgoing commit for
+pushes to `main`, even if the working tree has uncommitted changes. Dotfiles
+checks do not run the Pi tests.
+
+The helper uses `PI_NIXPKGS` when set. Dotfiles sets it to the nixpkgs revision
+it uses to deploy Pi. Without that variable, the flake uses `nixos-unstable`
+(or an existing local lock). The helper does not write `flake.lock`. Keep any
+local `flake.lock` out of Git; Tack tracks Pi resources separately.
+
 ## Subagents
 
-Pi loads `_config/extensions/subagents/`. It uses Pi SDK sessions,
+Pi loads `extensions/subagents/`. It uses Pi SDK sessions,
 not a separate agent engine. `Agent` starts a child with the current thinking
 level, resources, and working directory. The model defaults to the
 parent's current model. Set `model` to an exact available `provider/modelId` to
@@ -105,8 +150,8 @@ Run the SDK tests with the installed collector:
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
 PI_TELEMETRY_PLUGIN="/path/to/collector/index.ts" \
-  node --import ./pi/_config/extensions/questionnaire/tests/host-modules.mjs \
-  --test pi/_config/extensions/subagents/tests/agents.mjs
+  node --import ./extensions/questionnaire/tests/host-modules.mjs \
+  --test extensions/subagents/tests/agents.mjs
 ```
 
 The telemetry test uses synthetic calls and captures envelopes before delivery.
@@ -116,7 +161,7 @@ It does not send source code or telemetry to a remote service. Without
 ## Questions
 
 The shared package loads the local `questionnaire` tool from
-`_config/extensions/questionnaire/`. It uses Pi 1.5.0's official questionnaire
+`extensions/questionnaire/`. It uses Pi 1.5.0's official questionnaire
 example, with local tool instructions, a non-blocking panel, and inline context.
 Pi loads this extension. No separate question package is required.
 
@@ -176,13 +221,13 @@ Run its tests against the installed Pi package:
 
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
-  node --import ./pi/_config/extensions/questionnaire/tests/host-modules.mjs \
-  --test pi/_config/extensions/questionnaire/tests/questionnaire.mjs
+  node --import ./extensions/questionnaire/tests/host-modules.mjs \
+  --test extensions/questionnaire/tests/questionnaire.mjs
 ```
 
 ## Images and diagrams
 
-The `present` tool from `_config/extensions/present/` shows a Mermaid diagram
+The `present` tool from `extensions/present/` shows a Mermaid diagram
 or an image file inline in the terminal. The model gets only the stored path,
 the natural image size, the terminal window size, and the rows the image takes,
 so the image costs no context. The tool is active only in an interactive
@@ -199,13 +244,13 @@ Run its tests against the installed Pi package:
 
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
-  node --import ./pi/_config/extensions/questionnaire/tests/host-modules.mjs \
-  --test pi/_config/extensions/present/tests/present.test.mjs
+  node --import ./extensions/questionnaire/tests/host-modules.mjs \
+  --test extensions/present/tests/present.test.mjs
 ```
 
 ## Exit
 
-The `exit` tool from `_config/extensions/exit/` quits the Pi session once the
+The `exit` tool from `extensions/exit/` quits the Pi session once the
 current turn ends, through `ctx.shutdown()`. Its description allows it only
 when the user, bigboss or the agent's supervisor asks, or a rule they gave
 allows it. An agent sends its last hcom message first. hcom closes a managed
@@ -215,13 +260,13 @@ Run its tests against the installed Pi package:
 
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
-  node --import ./pi/_config/extensions/questionnaire/tests/host-modules.mjs \
-  --test pi/_config/extensions/exit/tests/exit.test.mjs
+  node --import ./extensions/questionnaire/tests/host-modules.mjs \
+  --test extensions/exit/tests/exit.test.mjs
 ```
 
 ## Supervisor board
 
-The `supervisor-board` extension in `_config/extensions/supervisor-board/` pins a
+The `supervisor-board` extension in `extensions/supervisor-board/` pins a
 board of the hcom agents that a supervisor agent oversees, with one row per agent.
 The supervisor sets the judgement. The extension keeps the facts current.
 
@@ -261,13 +306,13 @@ Run its tests against the installed Pi package:
 
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
-  node --import ./pi/_config/extensions/questionnaire/tests/host-modules.mjs \
-  --test pi/_config/extensions/supervisor-board/tests/board.test.mjs
+  node --import ./extensions/questionnaire/tests/host-modules.mjs \
+  --test extensions/supervisor-board/tests/board.test.mjs
 ```
 
 ## Peer messages
 
-Interactive Pi sessions connect to [hcom](https://github.com/aannoo/hcom) automatically.
+With `dotfiles.hcom.enable`, interactive Pi sessions connect to [hcom](https://github.com/aannoo/hcom) automatically.
 This flake pins hcom 0.7.31 with a package override.
 The launcher runs hcom in the existing terminal. It does not open another window.
 Utility commands, print/JSON/RPC runs, redirected sessions, and native subagents do not connect automatically.
@@ -275,7 +320,11 @@ Use `hcom` to open the hcom interface or run commands such as `hcom list`.
 Each install has one bus in `~/.pi/agent/hcom`.
 Use `hcom-focus://<peer>` in a desktop focus link. Legacy profile-qualified links also work.
 Links to the retired personal bus fail with a notification.
-The public launcher clears inherited hcom context for commands that do not connect.
+`runtime/launcher.sh` clears inherited hcom context for commands that do not connect.
+`hcom/command.sh` and `runtime/runtime.sh` source the same `runtime/environment.sh`.
+Nix supplies the installation paths and packages these scripts. Rebuild after
+changes to them. To test routing without launching real agents, run
+`nix build .#checks.x86_64-linux.launcher --no-link`.
 Native subagents keep their supervisor channel. Agents may use them without asking first.
 
 The hcom bootstrap gives each connected session its address. The hcom instructions supply the message commands.
@@ -327,7 +376,16 @@ Only `niri-here` can use an occupied workspace. Existing workspaces keep their r
 `HCOM_WINDOW_HOME=<niri window id>` before the command places the window relative to that window, such as another agent's, instead of the spawning terminal.
 The TUI terminal selector lists the same presets.
 A local patch lets `--terminal` on `hcom r` open a headless agent's session in a window; without the flag a resumed agent keeps its saved mode.
-`niri-desktop` places a window on the focused output. `promote-to-window.sh` resumes through it and leaves a one-time placement file in `$XDG_RUNTIME_DIR/hcom-placement/<agent>`, which the window wrapper reads instead.
+`niri-desktop` places a window on the focused output. For restarts and promotions,
+`hcom-placement` can override this once through `$XDG_RUNTIME_DIR/hcom-placement/<agent>`.
+
+`hcom/lifecycle.py` handles restarts, promotions and desktop links that need to
+resume a session. The two shell entry points under `skills/hcom/scripts/` start
+a detached helper so a Pi agent can restart itself. End the turn as soon as the
+helper starts. It waits for three idle polls with no unread messages. A desktop
+link fails immediately if the agent is busy. Before stopping an agent, the helper
+checks its identity and idle state again. If a window launch fails and no agent
+is registered, it tries to restore the session headless.
 The backend preserves the caller's Kitty process ID because hcom removes terminal identity before it starts a custom terminal command.
 The Pi runtime sets the agent directory and executes Pi directly. It cannot start a second hcom connection.
 The hcom command puts its native binary first on its own PATH to prevent a false binary-mismatch warning.
@@ -338,7 +396,11 @@ This is a wrapper alias for `hcom run focus <peer>`, a supported hcom user scrip
 Use it only when the user requests focus. Headless and remote peers cannot be focused.
 The helper accepts the normalized Kitty pane ID or the Kitty window ID in the recorded launch environment.
 This covers existing sessions whose `pane_id` is absent. New plain `pi` and `pi -c` launches also get normalized IDs.
-The shared configuration supplies `pane_id_env = "KITTY_WINDOW_ID"` for Kitty's generic, tab, and split presets.
+The dotfiles `hcom_desktop` module supplies the Niri presets, `hcom-focus://`
+handler and `pane_id_env = "KITTY_WINDOW_ID"` for Kitty's generic, tab and split
+presets. Its `hcom-placement` command selects the workspace before a windowed
+restart or promotion. Without this command, the helper exits before it stops
+the agent. Headless restarts do not require desktop integration.
 If terminal metadata is missing, focus can use a unique hcom title on a local Kitty window.
 It matches the full hcom name, not a substring. Missing or ambiguous matches fail without focusing another window.
 For native managed launches, `hcom kill <peer>` stops the agent and closes its Kitty window.
@@ -353,7 +415,9 @@ The `hcom` command selects that directory even outside Pi. It keeps relay disabl
 Native hcom combined titles show the status and hcom name, followed by Pi's live title, for example `◉ luna - π - project`.
 `open-window` sets an initial title and lets the launched program replace it.
 No custom Pi title hook or upstream hcom patch is required.
-Nix generates the managed presets as a TOML fragment with `pkgs.formats.toml`.
+The Pi module combines `dotfiles.hcom.terminalPresets` with `hcom/hcom-notes.md`
+in a TOML fragment. `dotfiles.hcom.commandSetup` supplies host-specific shell
+commands for the hcom wrapper.
 Home Manager activation merges that fragment into `hcom/config.toml` under hcom's configuration lock.
 Other settings, comments, and custom presets stay in place. The file remains writable with mode `0600`.
 The Kitty metadata declarations preserve existing custom open and close commands.

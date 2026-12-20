@@ -1,7 +1,7 @@
 {
   "defaultModel": "gpt-6.3-astra",
   "defaultProvider": "openai-codex",
-  "defaultThinkingLevel": "high",
+  "defaultThinkingLevel": "low",
   "hideThinkingBlock": true,
   "theme": "system",
   "steeringMode": "all",

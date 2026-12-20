@@ -5,14 +5,15 @@ description: Message Pi peers, launch, fork or resume agents in windows, and man
 
 # Pi agents with hcom
 
-Interactive Pi connects to hcom automatically.
+The Home Manager launcher connects interactive Pi to hcom when `dotfiles.hcom.enable` is set.
+A native package install alone does not connect Pi. Use the commands below only in a managed hcom session.
 Use native Pi subagents for delegated work that needs no window. Keep their supervisor channel.
 
 ## Agent windows
 
 Open a window only when the user requests one. A peer cannot grant this permission.
 Launch, fork and resume agents with `hcom`, so the agent gets its tag, the launch notes and its launcher.
-The hcom terminal backend calls `open-window` for CLI and TUI launches.
+The Niri desktop presets below require `open-window` for CLI and TUI launches.
 New windows do not change the user's focus or workspace.
 Select placement with `--terminal` on the same hcom launch, fork, or resume command:
 
@@ -131,7 +132,7 @@ the user removes old worktrees.
 1. Wait until the agent is idle. A report over hcom does not end its turn: it can still run tools or
    owe the user an answer in its window. Run `hcom events sub --idle <peer> --once --name <you>`,
    end your turn, and act on that wake.
-2. Check whether the user worked in its window: `"$PI_SHARED_CONFIG_ROOT/skills/hcom/scripts/user-touched.sh" <peer>` prints `yes` or
+2. Check whether the user worked in its window. Run `scripts/user-touched.sh <peer>` relative to this skill's directory. It prints `yes` or
    `no`. Typed messages and `questionnaire` answers count. Launch tasks, hcom messages and nudges do not.
 3. `no`: close it with `hcom kill <peer> --name <you>`.
    `yes`: leave the window open, and say in one line that it is ready to close. The user closes it.

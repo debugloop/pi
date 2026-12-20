@@ -1,12 +1,6 @@
 {
-  "nixpkgs": {
-    "type": "github",
-    "owner": "nixos",
-    "repo": "nixpkgs",
-    "rev": "23bf3288d87fd6d46b0f2ef6e7050b770839f5d6",
-    "narHash": "sha256-NxW4dvb9hbBje56jymYsBWiG0ychvcbDJknuLDnO7zE=",
-    "lastModified": 1797460341,
-    "public": true
+  "$declared": {
+    "compound-engineering": "github:EveryInc/compound-engineering-plugin/41216b7ec84816397f7d3d621bad2373f2fca974"
   },
   "compound-engineering": {
     "type": "github",
@@ -16,9 +10,5 @@
     "narHash": "sha256-E9RLXmVI6bxLJpLdwyLfPvKqAJbZJcHk0EoiiuesZdk=",
     "lastModified": 1794560084,
     "public": true
-  },
-  "$declared": {
-    "nixpkgs": "github:nixos/nixpkgs/nixos-unstable",
-    "compound-engineering": "github:EveryInc/compound-engineering-plugin/41216b7ec84816397f7d3d621bad2373f2fca974"
   }
 }
