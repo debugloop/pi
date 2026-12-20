@@ -45,7 +45,13 @@ Home Manager merges `settings.json` with `dotfiles.pi.settings` at
 evaluation time. Overlay lists replace shared lists. Activation seeds
 `~/.pi/agent/settings.json` only when missing. It moves a broken link to
 `settings.json.dangling` first. Pi saves preferences in the writable file.
-Promote selected changes into the defaults by hand. To reset, stop Pi,
+Run `./scripts/pi-config diff` from the checkout to compare its defaults with
+the writable file. The command uses `$PI_CODING_AGENT_DIR/settings.json` if
+`PI_CODING_AGENT_DIR` is set. It ignores changelog markers and does not change
+either file. It compares the repository defaults, not the Home Manager
+overrides. An `<unset>` value means the key is not in that file.
+
+Copy selected preferences into the defaults by hand. To reset, stop Pi,
 move the runtime file aside and reactivate Home Manager.
 
 Overlays automatically load shared instructions.

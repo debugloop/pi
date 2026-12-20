@@ -44,10 +44,6 @@
     "mermaid": "off"
   },
   "externalEditor": "nvim -S $PI_SHARED_CONFIG_ROOT/prompt-editor.lua",
-  "lastChangelogVersion": "1.8.0",
-  "extensionChangelogVersions": {
-    "{\"source\":\"./packages/compound-engineering\",\"scope\":\"user\"}": "3.38.1"
-  },
   "notices": {
     "cacheMisses": true,
     "cacheWarming": true,

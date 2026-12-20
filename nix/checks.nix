@@ -48,6 +48,9 @@ in {
   pre-push = test "pre-push" [pkgs.python3] ''
     python3 -B ../tests/test_pre_push.py
   '';
+  settings = test "settings" [pkgs.python3] ''
+    python3 -B ../tests/test_pi_config.py
+  '';
   package = test "package" [] ''
     bash ../tests/package.sh
   '';

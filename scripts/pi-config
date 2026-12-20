@@ -1,0 +1,66 @@
+#!/usr/bin/env python3
+"""Compare Pi preferences without changing either settings file."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+
+
+BOOKKEEPING = {"lastChangelogVersion", "extensionChangelogVersions"}
+UNSET = object()
+
+
+def preferences(path):
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"Cannot read {path}: {error}") from error
+    if not isinstance(settings, dict):
+        raise ValueError(f"Expected a JSON object in {path}.")
+    return {key: value for key, value in settings.items() if key not in BOOKKEEPING}
+
+
+def display(value):
+    if value is UNSET:
+        return "<unset>"
+    return json.dumps(value, sort_keys=True)
+
+
+def differences(defaults, runtime, prefix=""):
+    for key in sorted(defaults.keys() | runtime.keys()):
+        pointer = prefix + "/" + key.replace("~", "~0").replace("/", "~1")
+        before, after = defaults.get(key, UNSET), runtime.get(key, UNSET)
+        if isinstance(before, dict) and isinstance(after, dict):
+            yield from differences(before, after, pointer)
+        else:
+            before, after = display(before), display(after)
+            if before != after:
+                yield json.dumps(pointer)[1:-1], before, after
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("command", choices=["diff"])
+    parser.parse_args()
+
+    checkout = Path(__file__).resolve().parents[1]
+    agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi/agent")
+    try:
+        rows = list(differences(preferences(checkout / "settings.json"),
+                                preferences(agent_dir / "settings.json")))
+    except ValueError as error:
+        print(f"pi-config: {error}", file=sys.stderr)
+        return 1
+    if rows:
+        print("Setting\tDefault\tRuntime")
+        for row in rows:
+            print(*row, sep="\t")
+    else:
+        print("No preference differences.")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
