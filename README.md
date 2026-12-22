@@ -385,11 +385,11 @@ A local patch lets `--terminal` on `hcom r` open a headless agent's session in a
 `niri-desktop` places a window on the focused output. For restarts and promotions,
 `hcom-placement` can override this once through `$XDG_RUNTIME_DIR/hcom-placement/<agent>`.
 
-`hcom/lifecycle.py` handles restarts, promotions and desktop links that need to
-resume a session. The two shell entry points under `skills/hcom/scripts/` start
+`hcom/lifecycle.py` handles restarts and promotions. Desktop focus links
+focus existing windows. A notification gives instructions for opening a
+headless or stopped agent. The two shell entry points under `skills/hcom/scripts/` start
 a detached helper so a Pi agent can restart itself. End the turn as soon as the
-helper starts. It waits for three idle polls with no unread messages. A desktop
-link fails immediately if the agent is busy. Before stopping an agent, the helper
+helper starts. It waits for three idle polls with no unread messages. Before stopping an agent, the helper
 checks its identity and idle state again. If a window launch fails and no agent
 is registered, it tries to restore the session headless.
 The backend preserves the caller's Kitty process ID because hcom removes terminal identity before it starts a custom terminal command.
