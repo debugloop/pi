@@ -6,10 +6,7 @@ inputs: {
 }: let
   cfg = config.dotfiles.pi;
   configDir = config.programs.pi-coding-agent.configDir;
-  sharedRoot =
-    if cfg.checkout == null
-    then "${../.}"
-    else cfg.checkout;
+  sharedRoot = "${configDir}/shared-config";
   hcom = config.dotfiles.hcom;
   hasOverlay = cfg.overlayRoot != null;
   # An overlay replaces the editable root and adds its launch environment.
@@ -39,7 +36,7 @@ in {
     checkout = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
-      description = "Optional editable Pi repository root.";
+      description = "Optional editable Pi repository root. Activation uses the pinned source if the checkout is absent.";
     };
     settings = lib.mkOption {
       inherit ((pkgs.formats.json {})) type;
@@ -73,11 +70,22 @@ in {
     programs.pi-coding-agent.enable = lib.mkDefault true;
     home = {
       packages = [(lib.hiPrio wrappers.launcher)];
+      activation.selectPiRoot = lib.hm.dag.entryAfter ["linkGeneration"] ''
+        piRoot=${lib.escapeShellArg "${../.}"}
+        piCheckout=${lib.escapeShellArg (
+          if cfg.checkout == null
+          then ""
+          else cfg.checkout
+        )}
+        if [[ -n "$piCheckout" && -d "$piCheckout" ]]; then
+          piRoot="$piCheckout"
+        fi
+        run ${pkgs.coreutils}/bin/ln -sfnT "$piRoot" ${lib.escapeShellArg sharedRoot}
+      '';
       activation.seedPiSettings = lib.hm.dag.entryAfter ["linkGeneration"] ''
         run ${pkgs.bash}/bin/bash ${../runtime/seed-settings.sh} ${lib.escapeShellArg "${configDir}/settings.json"} ${seed}
       '';
       file = {
-        "${configDir}/shared-config".source = checkoutLink sharedRoot;
         "${configDir}/extensions/shared-agents" = lib.mkIf hasOverlay {
           source = ../optional-extensions/shared-agents;
         };

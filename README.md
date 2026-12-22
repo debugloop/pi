@@ -26,9 +26,11 @@ adapter in `default.nix` keeps it on by default for existing dotfiles.
 without installing the Home Manager configuration.
 
 Set `dotfiles.pi.checkout` to the absolute path of this checkout for live
-edits. Without a checkout, Home Manager uses the pinned copy in the Nix store.
-Update the Pi pin and rebuild to change that copy. Start a new session to
-check startup settings.
+edits. On activation, Home Manager selects the checkout if it exists.
+Otherwise, it selects the pinned copy in the Nix store. Reactivate Home
+Manager after creating or removing the checkout. Update the Pi pin and
+rebuild to change the pinned copy. Start a new session to check startup
+settings.
 
 Home Manager links `APPEND_SYSTEM.md` into the agent directory. It adds shared
 behavior to Pi's default prompt. Keep host and workflow instructions in
