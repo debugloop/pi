@@ -2,7 +2,7 @@
   pkgs,
   pi,
   hcom ? null,
-  tools,
+  tools ? (with pkgs; [nodejs bash python3 jq perl git coreutils gnugrep gawk mermaid-cli]),
   sharedRoot,
   configRoot,
   configDir,

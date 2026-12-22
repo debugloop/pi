@@ -22,7 +22,6 @@ inputs: {
       if hcom.enable
       then hcom.package
       else null;
-    tools = with pkgs; [nodejs bash python3 jq perl git coreutils gnugrep gawk mermaid-cli];
     overlay = lib.optionalString hasOverlay cfg.overlayProfileText;
     inherit (hcom) commandSetup;
   };

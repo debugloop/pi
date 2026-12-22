@@ -1,4 +1,4 @@
-pkgs: let
+pkgs: packages: let
   # Public test fixture for SDK telemetry. The tests intercept delivery.
   collector = pkgs.fetchurl {
     url = "https://registry.npmjs.org/@dash0/agent-plugin-pi/-/agent-plugin-pi-0.1.34.tgz";
@@ -53,6 +53,20 @@ in {
   '';
   package = test "package" [] ''
     bash ../tests/package.sh
+  '';
+  demo = test "demo" [] ''
+    cd "$HOME"
+    export XDG_STATE_HOME="$HOME/state" PI_CODING_AGENT_DIR="$HOME/foreign"
+    ${packages.pi}/bin/pi --offline --mode rpc --no-session <<<'{"type":"get_commands"}' > responses.jsonl
+    jq -es '
+      [ .[] | select(.command == "get_commands" and .success) | .data.commands[].name ]
+      | contains(["context", "skill:hcom", "qna"])
+    ' responses.jsonl
+    test -L "$XDG_STATE_HOME/pi-demo/shared-config"
+    test -L "$XDG_STATE_HOME/pi-demo/packages/compound-engineering"
+    test -f "$XDG_STATE_HOME/pi-demo/settings.json"
+    test ! -e "$HOME/foreign"
+    test ! -e "$HOME/.pi"
   '';
   pi-extensions = test "extensions" [] ''
     shopt -s extglob

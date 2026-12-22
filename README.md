@@ -1,5 +1,15 @@
 # Shared Pi configuration
 
+## Try the setup with Nix
+
+Run `nix run github:debugloop/pi` to start the configured Pi. From a local
+checkout, run `nix run .`. Add Pi options after `--`.
+The demo stores credentials, sessions and preferences in
+`$XDG_STATE_HOME/pi-demo` (default `~/.local/state/pi-demo`). It loads the
+pinned extensions, skills, prompts and Compound Engineering package.
+The first launch needs authentication. The demo runs without hcom or the
+Home Manager host settings.
+
 ## Install the package without Nix
 
 From the checkout, run `pi install "$PWD"`. Check the path with `pi list`.

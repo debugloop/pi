@@ -15,6 +15,6 @@
         bash ${./scripts/install-hooks.sh}
       '';
     };
-    checks.x86_64-linux = import ./nix/checks.nix pkgs;
+    checks.x86_64-linux = import ./nix/checks.nix pkgs packages;
   };
 }
