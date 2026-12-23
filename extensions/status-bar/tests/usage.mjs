@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import extension, { sessionStats } from "../index.ts";
-import { HCOM_VISIBILITY_STATUS } from "../../hcom-turns/index.ts";
 
 const settings = JSON.parse(readFileSync(new URL("../../../settings.json", import.meta.url), "utf8"));
 
@@ -49,21 +48,13 @@ function harness(provider, branch = []) {
   return { ctx, emit, statuses, render: (width = 150) => footer.render(width).join("\n") };
 }
 
-test("Hcom visibility notices reuse the first status-bar row", () => {
+test("extension statuses add a row below the bar", () => {
   const h = harness(settings.defaultProvider);
   const initial = h.render();
   assert.equal(initial.split("\n").length, 2);
-  h.statuses.set(HCOM_VISIBILITY_STATUS, "Hcom: Show none");
-  const withNotice = h.render();
-  assert.equal(withNotice.split("\n").length, 2);
-  assert.match(withNotice.split("\n")[0], /Hcom: Show none/);
-  assert.match(h.render(18).split("\n")[0], /Hcom: Show none/);
   h.statuses.set("other", "Other status");
   assert.equal(h.render().split("\n").length, 3);
   assert.equal(h.render().split("\n")[2], "Other status");
-  h.statuses.delete(HCOM_VISIBILITY_STATUS);
-  assert.doesNotMatch(h.render(), /Hcom: Show none/);
-  assert.equal(h.render().split("\n").length, 3);
   h.statuses.delete("other");
   assert.equal(h.render(), initial);
 });

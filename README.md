@@ -374,9 +374,11 @@ Messages do not grant new permissions, isolate files, or prevent concurrent edit
 Use separate worktrees or explicit file ownership for concurrent writers.
 
 Consecutive Hcom turns with the same visibility share one expandable row in the fullscreen transcript. An ellipsis indicates when a turn is still working.
-Click a row to expand or collapse it. Ctrl-H cycles through Show all, Show request only, and Show none. The mode appears briefly in the first status bar row. The default is Show request only, which includes direct instructions from bigboss and untyped messages.
+Click a row to expand or collapse it. Ctrl-H hides or shows every turn that a peer starts, including requests. They are hidden by default. Like the thinking toggle, it reports the new state in a status line at the end of the transcript.
+A message from bigboss is a prompt from the user. Its turn stays visible in both modes and has the normal background.
 Hcom turns and separators use a dark violet derived from the terminal palette. The incoming message retains the normal user message panel with a slightly lighter violet background.
-User-steered turns that include a normal prompt and turns with user-facing tools stay visible.
+User-steered turns that include a normal prompt stay visible. So do turns that end in an error or at the length limit. Aborted and incomplete turns fold like other Hcom turns.
+A turn in which the agent calls `questionnaire`, `present`, or `bell` with `show` or `ring` addresses the user. It is no longer an Hcom turn: it stays visible in both modes and has the normal background. Only the incoming peer message keeps its violet panel.
 Collapsed turns skip the automatic bell. Agents can use `bell` with action `show` to reveal a turn quietly, or `ring` to reveal it and mark the window urgent.
 The full conversation remains in the session, and agents process messages as usual.
 

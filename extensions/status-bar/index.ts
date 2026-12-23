@@ -2,7 +2,6 @@ import { homedir } from "node:os";
 import type { ExtensionAPI, ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { parseColor, styleText, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { isBigbossPrompt } from "../hcom-turns/envelope.ts";
-import { HCOM_VISIBILITY_STATUS } from "../hcom-turns/index.ts";
 import { storedAgentName } from "../hcom-session-name/index.ts";
 
 const CACHE_ALERT_PERCENT = 90;
@@ -39,7 +38,6 @@ export interface BarInput {
   thinking?: string;
   defaultThinking?: string;
   statuses: string[];
-  hcomNotice?: string;
 }
 
 type Style = Pick<Theme, "fg"> & Partial<Pick<Theme, "bg" | "bold">>;
@@ -229,12 +227,8 @@ export function renderBar(style: Style, input: BarInput, width: number, renderBa
     : style.fg("accent", bold(agent));
   const badge = input.agent ? (renderBadge ?? defaultBadge)(input.agent) + " " : "";
   const title = badge + (task && task !== input.agent ? bold(task) : "");
-  const notice = input.hcomNotice ? dim(input.hcomNotice) : "";
-  const firstLine = notice && width - visibleWidth(notice) - 2 < 8
-    ? truncateToWidth(notice, width, dim("..."))
-    : row(title, notice || work, width, dim("..."));
   const lines = [
-    firstLine,
+    row(title, work, width, dim("...")),
     row([dim(home(input.cwd)), ...usage].join(sep), plan, width, dim("...")),
   ];
   if (input.statuses.length) lines.push(truncateToWidth(input.statuses.join(" "), width, dim("...")));
@@ -292,10 +286,7 @@ export default function (pi: ExtensionAPI) {
           const settings = pi.getSettings() as any;
           const thinking = pi.getThinkingLevel();
           const usage = ctx.getContextUsage();
-          const extensionStatuses = footerData.getExtensionStatuses();
-          const hcomNotice = extensionStatuses.get(HCOM_VISIBILITY_STATUS);
-          const statuses = [...extensionStatuses.entries()]
-            .filter(([key]) => key !== HCOM_VISIBILITY_STATUS)
+          const statuses = [...footerData.getExtensionStatuses().entries()]
             .sort(([a], [b]) => a.localeCompare(b))
             .map(([, text]) => text.replace(/[\r\n\t]+/g, " "));
           return renderBar(theme, {
@@ -309,7 +300,6 @@ export default function (pi: ExtensionAPI) {
             thinking,
             defaultThinking: settings.defaultThinkingLevel ?? "medium",
             statuses,
-            hcomNotice,
           }, width, renderBadge);
         },
       };

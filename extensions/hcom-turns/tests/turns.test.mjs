@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   AssistantMessageComponent,
   initTheme,
+  ToolExecutionComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -13,17 +14,17 @@ import {
   ScrollView,
   Spacer,
   stripTerminalSequences,
+  Text,
   TuiAltScreen,
   VStack,
   visibleWidth,
 } from "@earendil-works/pi-tui";
 import install, {
   COLLAPSED_TURN_QUERY,
-  HCOM_VISIBILITY_STATUS,
   foldUpdates,
   peerUpdate,
 } from "../index.ts";
-import { hcomMessage, isBigbossPrompt } from "../envelope.ts";
+import { isBigbossPrompt } from "../envelope.ts";
 
 initTheme("dark");
 const KANAGAWA_COLORS = {
@@ -45,7 +46,7 @@ const answer = (text, stopReason = "stop") =>
   });
 const output = (chat) => chat.render(80).map(stripTerminalSequences).join("\n");
 
-test("match structured peer updates, preserve user and clarification messages", () => {
+test("match structured peer messages of every intent, preserve user messages", () => {
   assert.deepEqual(peerUpdate(update()), { senders: ["nara"], count: 1 });
   assert.deepEqual(
     peerUpdate(
@@ -54,60 +55,64 @@ test("match structured peer updates, preserve user and clarification messages", 
     { senders: ["nara", "bob"], count: 2 },
   );
   assert.equal(peerUpdate(update("bigboss")), undefined);
-  assert.equal(peerUpdate(update("nara", "request")), undefined);
+  assert.deepEqual(peerUpdate(update("nara", "request")), {
+    senders: ["nara"],
+    count: 1,
+  });
+  assert.deepEqual(
+    peerUpdate("<hcom>[new message #43] nara -> lead: untyped</hcom>"),
+    { senders: ["nara"], count: 1 },
+  );
   assert.equal(
     peerUpdate(
-      "<hcom>[2 new messages] | [inform #41] nara -> lead: one | [request #42] bob -> lead: two</hcom>",
+      "<hcom>[2 new messages] | [inform #41] nara -> lead: one | [request #42] bigboss -> lead: two</hcom>",
     ),
     undefined,
   );
   assert.equal(peerUpdate("a human prompt"), undefined);
 });
 
-test("three visibility modes include requests, untyped instructions and mixed Hcom turns", () => {
+test("the toggle hides and shows peer turns of every intent, never user turns", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
   const routine = update("nara");
   const request = update("bob", "request");
   const untyped =
-    "<hcom>[new message #43] bigboss -> lead: user instruction</hcom>";
-  assert.equal(hcomMessage(routine).request, false);
-  assert.equal(hcomMessage(request).request, true);
-  assert.equal(hcomMessage(untyped).request, true);
+    "<hcom>[new message #43] nara -> lead: untyped message</hcom>";
+  const user = update("bigboss", "request");
   chat.children = [
     new UserMessageComponent(routine),
     answer("routine answer"),
     new UserMessageComponent(request),
     answer("request answer"),
     new UserMessageComponent(untyped),
+    answer("untyped answer"),
+    new UserMessageComponent(user),
     answer("user instruction answer"),
     new UserMessageComponent("ordinary prompt"),
     answer("ordinary answer"),
   ];
-  assert.doesNotMatch(output(chat), /routine answer/);
-  assert.match(output(chat), /request answer/);
-  assert.match(output(chat), /user instruction answer/);
-  assert.equal(folds.toggle(), "none");
   assert.doesNotMatch(
     output(chat),
-    /routine answer|request answer|user instruction answer/,
+    /routine answer|request answer|untyped answer/,
   );
+  assert.match(output(chat), /user instruction answer/);
   assert.match(output(chat), /ordinary answer/);
   for (const prompt of [routine, request, untyped])
     assert.equal(folds.isCompletedCollapsed(prompt), true);
-  assert.equal(folds.toggle(), "all");
+  assert.equal(folds.isCompletedCollapsed(user), false);
+  assert.equal(folds.toggle(), true);
   assert.match(output(chat), /routine answer/);
   assert.match(output(chat), /request answer/);
+  assert.match(output(chat), /untyped answer/);
   assert.match(output(chat), /user instruction answer/);
-  assert.equal(folds.toggle(), "requests");
+  assert.equal(folds.toggle(), false);
   chat.children = [
     new UserMessageComponent(routine),
     answer("working", "toolUse"),
     new UserMessageComponent(request),
     answer("mixed answer"),
   ];
-  assert.match(output(chat), /mixed answer/);
-  assert.equal(folds.toggle(), "none");
   assert.doesNotMatch(output(chat), /mixed answer/);
   assert.equal(folds.isCompletedCollapsed(routine), true);
   assert.equal(folds.isCompletedCollapsed(request), true);
@@ -145,17 +150,15 @@ test("collapse complete updates and expand individual rows via click; preserve h
   assert.match(output(chat), /routine response/);
   assert.ok(chat.handleMouse(click)?.handled);
   assert.doesNotMatch(output(chat), /routine response/);
-  assert.equal(folds.toggle(), "none");
-  assert.doesNotMatch(output(chat), /routine response/);
-  assert.equal(folds.toggle(), "all");
+  assert.equal(folds.toggle(), true);
   assert.match(output(chat), /routine response/);
-  assert.equal(folds.toggle(), "requests");
+  assert.equal(folds.toggle(), false);
   assert.doesNotMatch(output(chat), /routine response/);
   folds.dispose();
   assert.match(output(chat), /routine response/);
 });
 
-test("leave historical incomplete, interrupted and human-steered turns visible", () => {
+test("fold aborted and incomplete turns, leave human-steered turns visible", () => {
   const chat = new Container();
   foldUpdates(chat, () => {}, THEME);
   const streaming = answer("streaming response");
@@ -168,7 +171,8 @@ test("leave historical incomplete, interrupted and human-steered turns visible",
     true,
   );
   chat.children = [new UserMessageComponent(update()), streaming];
-  assert.match(output(chat), /streaming response/);
+  assert.match(output(chat), /▸ Hcom · nara/);
+  assert.doesNotMatch(output(chat), /streaming response/);
   streaming.updateContent(
     {
       role: "assistant",
@@ -223,8 +227,22 @@ test("leave historical incomplete, interrupted and human-steered turns visible",
   chat.children = [
     new UserMessageComponent(update()),
     answer("interrupted", "aborted"),
+    new ToolExecutionComponent(
+      "stopped_tool",
+      "stopped",
+      {},
+      {},
+      undefined,
+      { requestRender() {} },
+      process.cwd(),
+    ),
+    new Spacer(1),
+    new UserMessageComponent("human question"),
+    answer("answer for human"),
   ];
-  assert.doesNotMatch(output(chat), /▸ Hcom/);
+  assert.match(output(chat), /▸ Hcom · nara/);
+  assert.doesNotMatch(output(chat), /interrupted|stopped_tool/);
+  assert.match(output(chat), /human question[\s\S]*answer for human/);
 });
 
 test("mount in a nested viewport and keep original transcript available", async () => {
@@ -272,17 +290,14 @@ test("mount in a nested viewport and keep original transcript available", async 
   tui.stopped = false;
   tui.altScreenActive = true;
   let widget, input;
-  const statuses = new Map();
+  const notices = [];
   const ctx = {
     hasUI: true,
     ui: {
       setWidget: (_, factory) => {
         widget = factory(tui, THEME);
       },
-      setStatus(key, text) {
-        if (text === undefined) statuses.delete(key);
-        else statuses.set(key, text);
-      },
+      notify: (message) => notices.push(message),
       onTerminalInput(handler) {
         input = handler;
         return () => {
@@ -303,11 +318,8 @@ test("mount in a nested viewport and keep original transcript available", async 
   assert.equal(input("\x7f"), undefined, "Backspace remains available");
   assert.doesNotMatch(output(chat), /routine response/);
   assert.deepEqual(input("\x1b[104;5u"), { consume: true });
-  assert.doesNotMatch(output(chat), /routine response/);
-  assert.equal(statuses.get(HCOM_VISIBILITY_STATUS), "Hcom: Show none");
-  assert.deepEqual(input("\x1b[104;5u"), { consume: true });
   assert.match(output(chat), /routine response/);
-  assert.equal(statuses.get(HCOM_VISIBILITY_STATUS), "Hcom: Show all");
+  assert.deepEqual(notices, ["Agent bus turns: visible"]);
   const darkened = backgroundAnsi(rgbColor(40, 37, 51), THEME.getColorMode());
   assert.ok(
     chat
@@ -324,7 +336,10 @@ test("mount in a nested viewport and keep original transcript available", async 
   );
   assert.deepEqual(input("\x1b[104;5u"), { consume: true });
   assert.doesNotMatch(output(chat), /routine response/);
-  assert.equal(statuses.get(HCOM_VISIBILITY_STATUS), "Hcom: Show request only");
+  assert.deepEqual(notices, [
+    "Agent bus turns: visible",
+    "Agent bus turns: hidden",
+  ]);
 
   const event = {
     messageType: "user",
@@ -341,16 +356,22 @@ test("mount in a nested viewport and keep original transcript available", async 
   events[COLLAPSED_TURN_QUERY]((value) => {
     collapsed = value;
   });
-  assert.equal(collapsed, true);
-  input("\x1b[104;5u");
-  events[COLLAPSED_TURN_QUERY]((value) => {
-    collapsed = value;
-  });
   assert.equal(collapsed, false);
   assert.match(
     event.systemPromptOptions.promptGuidelines[0],
     /avoid repeating/,
   );
+  for (const [prompt, reminders] of [
+    [update("nara", "request"), 1],
+    [update("bigboss", "request"), 0],
+  ]) {
+    const promptGuidelines = [];
+    handlers.before_agent_start(
+      { messageType: "user", prompt, systemPromptOptions: { promptGuidelines } },
+      ctx,
+    );
+    assert.equal(promptGuidelines.length, reminders);
+  }
   handlers.before_agent_start(
     { messageType: "user", prompt: "ordinary prompt" },
     ctx,
@@ -373,7 +394,7 @@ test("mount in a nested viewport and keep original transcript available", async 
   );
   assert.match(output(chat), /▸ Hcom … · bob/);
   handlers.agent_settled({}, ctx);
-  assert.doesNotMatch(output(chat), /▸ Hcom/);
+  assert.match(output(chat), /▸ Hcom · bob/);
   chat.children = completed;
   assert.deepEqual(
     widget.render(80),
@@ -381,7 +402,6 @@ test("mount in a nested viewport and keep original transcript available", async 
     "mode notices never add a widget row",
   );
   widget.dispose();
-  assert.equal(statuses.has(HCOM_VISIBILITY_STATUS), false);
   assert.equal(input, undefined);
   assert.match(output(chat), /routine response/);
 });
@@ -389,6 +409,7 @@ test("mount in a nested viewport and keep original transcript available", async 
 test("tint Hcom prompts and their turns, preserving human prompts and nested tool colors", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
+  folds.toggle();
   const request = new UserMessageComponent(update("nara", "request"));
   const normal = new UserMessageComponent("human question");
   const extraDarkBg = backgroundAnsi(
@@ -520,6 +541,61 @@ test("explicit bell actions reveal the whole Hcom turn, even after rebuilding th
   folds.dispose();
 });
 
+test("a turn that addresses the user has normal styling in both modes", () => {
+  const chat = new Container();
+  const folds = foldUpdates(chat, () => {}, THEME);
+  folds.setBackground(KANAGAWA_COLORS);
+  const bodyBg = backgroundAnsi(rgbColor(40, 37, 51), THEME.getColorMode());
+  const promptBg = backgroundAnsi(rgbColor(51, 46, 64), THEME.getColorMode());
+  const call = (name, args = {}) =>
+    new AssistantMessageComponent({
+      role: "assistant",
+      content: [
+        { type: "text", text: "calling" },
+        { type: "toolCall", id: name, name, arguments: args },
+      ],
+      stopReason: "toolUse",
+    });
+  const cases = [
+    [call("bell", { action: "show" }), true],
+    [call("bell", { action: "ring" }), true],
+    [call("questionnaire"), true],
+    [call("present"), true],
+    [call("bell", { action: "auto_on" }), false],
+  ];
+  for (const shown of [false, true]) {
+    if (shown) assert.equal(folds.toggle(), true);
+    for (const [attention, addressed] of cases) {
+      const separator = new Spacer(1);
+      chat.children = [
+        new UserMessageComponent(update("nara", "request")),
+        answer("peer chatter"),
+        separator,
+        new UserMessageComponent(update("luna", "request")),
+        answer("before", "toolUse"),
+        attention,
+        answer("for the user"),
+        new Spacer(1),
+        new UserMessageComponent(update("nova", "request")),
+        answer("later chatter"),
+      ];
+      const rows = chat.render(80);
+      const line = (text) =>
+        rows.find((row) => stripTerminalSequences(row).includes(text));
+      if (addressed) {
+        for (const text of ["before", "calling", "for the user"])
+          assert.ok(!line(text).includes(bodyBg), `shown=${shown}: ${text}`);
+        assert.ok(line("luna -> lead").includes(promptBg));
+      } else if (!shown) assert.equal(line("for the user"), undefined);
+      else assert.ok(line("for the user").includes(bodyBg));
+      for (const text of ["peer chatter", "later chatter"])
+        if (!shown) assert.equal(line(text), undefined);
+        else assert.ok(line(text).includes(bodyBg));
+    }
+  }
+  folds.dispose();
+});
+
 test("adjacent collapsed Hcom turns share one row and expand together", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
@@ -611,7 +687,7 @@ test("adjacent collapsed Hcom turns share one row and expand together", () => {
   folds.dispose();
 });
 
-test("a visible request or human turn separates collapsed update groups", () => {
+test("a user turn separates collapsed groups, a peer request joins them", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
   folds.setBackground(KANAGAWA_COLORS);
@@ -632,22 +708,21 @@ test("a visible request or human turn separates collapsed update groups", () => 
     answer("third update"),
   ];
   const text = output(chat);
-  assert.equal(text.match(/▸ Hcom ·/g).length, 3);
-  assert.match(text, /clarification response/);
+  assert.equal(text.match(/▸ Hcom ·/g).length, 2);
+  assert.match(text, /▸ Hcom · nara, bob · 3 messages/);
   assert.match(text, /human response/);
-  assert.doesNotMatch(text, /first update|second update|third update/);
+  assert.doesNotMatch(
+    text,
+    /first update|clarification response|second update|third update/,
+  );
   folds.dispose();
 });
 
-test("bigboss prompts and mixed deliveries are visible in request-only mode and can be collapsed", () => {
+test("bigboss prompts and mixed deliveries look like user prompts in both modes", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
   folds.setBackground(KANAGAWA_COLORS);
   const userBg = THEME.getBgAnsi("userMessageBg");
-  const extraDarkBg = backgroundAnsi(
-    rgbColor(22, 22, 29),
-    THEME.getColorMode(),
-  );
   const bodyBg = backgroundAnsi(rgbColor(40, 37, 51), THEME.getColorMode());
   for (const prompt of [
     update("bigboss"),
@@ -662,18 +737,15 @@ test("bigboss prompts and mixed deliveries are visible in request-only mode and 
       new UserMessageComponent(prompt),
       answer("answer for Daniel"),
     ];
-    const rows = chat.render(80);
-    assert.ok(rows.every((row) => !row.includes(extraDarkBg)));
-    assert.ok(rows.some((row) => row.includes(bodyBg)));
-    assert.ok(rows.every((row) => !row.includes(userBg)));
-    assert.match(output(chat), /answer for Daniel/);
-    assert.equal(folds.isCompletedCollapsed(prompt), false);
-    assert.equal(folds.toggle(), "none");
-    assert.doesNotMatch(output(chat), /answer for Daniel/);
-    assert.equal(folds.isCompletedCollapsed(prompt), true);
-    assert.equal(folds.toggle(), "all");
-    assert.match(output(chat), /answer for Daniel/);
-    assert.equal(folds.toggle(), "requests");
+    for (const shown of [true, false]) {
+      assert.equal(folds.toggle(), shown);
+      const rows = chat.render(80);
+      assert.ok(rows.every((row) => !row.includes(bodyBg)));
+      assert.ok(rows.some((row) => row.includes(userBg)));
+      assert.match(output(chat), /answer for Daniel/);
+      assert.doesNotMatch(output(chat), /[▸▾] Hcom/);
+      assert.equal(folds.isCompletedCollapsed(prompt), false);
+    }
   }
   assert.equal(
     isBigbossPrompt("<hcom>[inform #42] nara -> lead: bigboss said yes</hcom>"),
@@ -689,8 +761,8 @@ test("bigboss prompts and mixed deliveries are visible in request-only mode and 
     .render(80)
     .find((row) => stripTerminalSequences(row).includes("answer for Daniel"));
   assert.ok(
-    response.includes(bodyBg),
-    "direct Hcom user steering keeps the Hcom turn background",
+    !response.includes(bodyBg),
+    "direct Hcom user steering gives the reply the normal background",
   );
   assert.doesNotMatch(output(chat), /▸ Hcom/);
   folds.dispose();
@@ -761,7 +833,32 @@ test("a running peer update folds into the preceding group with a working indica
   folds.dispose();
 });
 
-test("attention, interruption, or a human prompt reveals a working turn immediately", () => {
+test("a status line stays visible below a running folded turn", () => {
+  const chat = new Container();
+  const folds = foldUpdates(chat, () => {}, THEME);
+  folds.setBackground(KANAGAWA_COLORS);
+  const bodyBg = backgroundAnsi(rgbColor(40, 37, 51), THEME.getColorMode());
+  const prompt = update();
+  folds.setWorkingPrompt(prompt);
+  chat.children = [
+    new UserMessageComponent(prompt),
+    answer("working", "toolUse"),
+    new Spacer(1),
+    new Text("Agent bus turns: hidden", 1, 0),
+  ];
+  for (const shown of [false, true]) {
+    if (shown) folds.toggle();
+    const rows = chat.render(80);
+    const status = rows.find((row) => row.includes("Agent bus turns"));
+    assert.ok(status);
+    assert.ok(!status.includes(bodyBg));
+    assert.match(output(chat), /[▸▾] Hcom …/);
+    assert.equal(/working/.test(output(chat)), shown);
+  }
+  folds.dispose();
+});
+
+test("attention, failure, or a human prompt reveals a working turn immediately", () => {
   const chat = new Container();
   const folds = foldUpdates(chat, () => {}, THEME);
   const prompt = update();
@@ -781,7 +878,13 @@ test("attention, interruption, or a human prompt reveals a working turn immediat
     assert.match(output(chat), /working/);
     assert.doesNotMatch(output(chat), /▸ Hcom/);
   }
-  for (const reason of ["aborted", "error", "length"]) {
+  chat.children = [
+    new UserMessageComponent(prompt),
+    answer("interrupted", "aborted"),
+  ];
+  assert.doesNotMatch(output(chat), /interrupted/);
+  assert.equal(folds.isCompletedCollapsed(prompt), true);
+  for (const reason of ["error", "length"]) {
     chat.children = [
       new UserMessageComponent(prompt),
       answer("interrupted", reason),
@@ -804,7 +907,7 @@ test("attention, interruption, or a human prompt reveals a working turn immediat
   ];
   assert.match(output(chat), /▸ Hcom …/);
   folds.setWorkingPrompt(undefined);
-  assert.match(output(chat), /working/);
-  assert.doesNotMatch(output(chat), /▸ Hcom/);
+  assert.match(output(chat), /▸ Hcom · nara/);
+  assert.doesNotMatch(output(chat), /working/);
   folds.dispose();
 });

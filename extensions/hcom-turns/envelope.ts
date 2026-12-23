@@ -1,7 +1,6 @@
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 export type PeerUpdate = { senders: string[]; count: number };
-export type HcomMessage = PeerUpdate & { request: boolean };
 
 export function isHcomPrompt(text: string): boolean {
   return text.startsWith("<hcom>") && text.endsWith("</hcom>");
@@ -20,17 +19,19 @@ function headers(text: string) {
   return { messages, expected: batch ? Number(batch[1]) : 1 };
 }
 
+/** Bigboss is the user, sending through the hcom CLI. */
 export function isBigbossPrompt(text: string): boolean {
   return (
     headers(text)?.messages.some((message) => message[2] === "bigboss") ?? false
   );
 }
 
-// Treat direct user instructions and untyped messages as requests for visibility purposes.
-export function hcomMessage(text: string): HcomMessage | undefined {
+/** Parse a delivery that comes only from peers. A delivery that includes bigboss is a user prompt. */
+export function peerUpdate(text: string): PeerUpdate | undefined {
   const envelope = headers(text);
   if (
     !envelope ||
+    isBigbossPrompt(text) ||
     !envelope.messages.length ||
     envelope.messages.length !== envelope.expected
   )
@@ -41,16 +42,5 @@ export function hcomMessage(text: string): HcomMessage | undefined {
       ...new Set(messages.map((message) => stripTerminalSequences(message[2]))),
     ],
     count: messages.length,
-    request: messages.some(
-      (message) =>
-        (message[1] !== "inform" && message[1] !== "ack") ||
-        message[2] === "bigboss",
-    ),
   };
-}
-
-export function peerUpdate(text: string): PeerUpdate | undefined {
-  const message = hcomMessage(text);
-  if (!message || message.request) return undefined;
-  return { senders: message.senders, count: message.count };
 }

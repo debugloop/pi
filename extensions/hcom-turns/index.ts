@@ -4,6 +4,7 @@ import {
   type ExtensionAPI,
   type Theme,
   SkillInvocationMessageComponent,
+  ToolExecutionComponent,
   UserMessageComponent,
 } from "@earendil-works/pi-coding-agent";
 import {
@@ -21,33 +22,25 @@ import {
   type TerminalColors,
   ScrollView,
   Spacer,
+  Text,
   truncateToWidth,
   visibleWidth,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 
 import {
-  hcomMessage,
+  isBigbossPrompt,
   isHcomPrompt,
   peerUpdate,
-  type HcomMessage,
+  type PeerUpdate,
 } from "./envelope.ts";
 export { peerUpdate } from "./envelope.ts";
 
 export const COLLAPSED_TURN_QUERY = "hcom-turns:collapsed";
-export const HCOM_VISIBILITY_STATUS = "hcom-turns:visibility";
-
-const VISIBILITY = ["all", "requests", "none"] as const;
-type Visibility = (typeof VISIBILITY)[number];
-const VISIBILITY_LABEL: Record<Visibility, string> = {
-  all: "Show all",
-  requests: "Show request only",
-  none: "Show none",
-};
 
 type UpdateTurn = {
   prompt: UserMessageComponent;
-  update: HcomMessage;
+  update: PeerUpdate;
   prompts: string[];
   start: number;
   end: number;
@@ -86,11 +79,11 @@ function assistantState(component: AssistantMessageComponent) {
       !assistant.isStreaming &&
       assistant.lastMessage?.stopReason === "stop" &&
       calls.length === 0,
-    interrupted:
+    aborted:
+      !assistant.isStreaming && assistant.lastMessage?.stopReason === "aborted",
+    failed:
       !assistant.isStreaming &&
-      ["error", "aborted", "length"].includes(
-        assistant.lastMessage?.stopReason ?? "",
-      ),
+      ["error", "length"].includes(assistant.lastMessage?.stopReason ?? ""),
     userFacing: calls.some(
       (call) =>
         call.name === "questionnaire" ||
@@ -102,13 +95,16 @@ function assistantState(component: AssistantMessageComponent) {
   };
 }
 
-/** Project Hcom turns into expandable transcript rows. Pi retains its original chat components. */
+/**
+ * Project peer turns into expandable transcript rows. Pi retains its original chat components.
+ * Turns that come from the user or address the user are not peer turns.
+ */
 export function foldUpdates(
   chat: Container,
   requestRender: () => void,
   theme: Theme,
 ) {
-  let visibility: Visibility = "requests";
+  let showAll = false;
   let workingPrompt: string | undefined;
   let overrides = new WeakMap<UserMessageComponent, boolean>();
   const summaries = new WeakMap<
@@ -236,11 +232,8 @@ export function foldUpdates(
     return row;
   }
 
-  function isOpen(prompt: UserMessageComponent, update: HcomMessage): boolean {
-    return (
-      overrides.get(prompt) ??
-      (visibility === "all" || (visibility === "requests" && update.request))
-    );
+  function isOpen(prompt: UserMessageComponent): boolean {
+    return overrides.get(prompt) ?? showAll;
   }
 
   function project() {
@@ -259,11 +252,13 @@ export function foldUpdates(
     let boundary = true;
     let hcomTurn = false;
     let previousHcomTurn = false;
+    let turnRows: { index: number; child: Component }[] = [];
+    let abortedTurn: UpdateTurn | undefined;
     let pending:
       | {
           start: number;
           prompt: UserMessageComponent;
-          update: HcomMessage;
+          update: PeerUpdate;
           prompts: string[];
         }
       | undefined;
@@ -272,19 +267,25 @@ export function foldUpdates(
         child instanceof UserMessageComponent
           ? (child as unknown as { text: string }).text
           : undefined;
-      const hcom = prompt !== undefined && isHcomPrompt(prompt);
+      const hcom =
+        prompt !== undefined &&
+        isHcomPrompt(prompt) &&
+        !isBigbossPrompt(prompt);
       if (
         child instanceof UserMessageComponent ||
         child instanceof SkillInvocationMessageComponent ||
         child instanceof CustomMessageComponent
       ) {
-        const update = prompt === undefined ? undefined : hcomMessage(prompt);
+        const update = prompt === undefined ? undefined : peerUpdate(prompt);
+        if (boundary) turnRows = [];
+        abortedTurn = undefined;
         if (hcom && boundary && previousHcomTurn) {
           const separator = components.at(-1);
           if (separator instanceof Spacer) {
             const separatorRow = tint(separator, false);
             components[components.length - 1] = separatorRow;
             separators.add(separatorRow);
+            turnRows.push({ index: components.length - 1, child: separator });
           }
         }
         hcomTurn = hcom && (boundary || hcomTurn);
@@ -306,42 +307,62 @@ export function foldUpdates(
             ...new Set([...pending.update.senders, ...update.senders]),
           ];
           pending.update.count += update.count;
-          pending.update.request ||= update.request;
         } else pending = undefined;
         boundary = false;
       }
-      components.push(hcom || hcomTurn ? tint(child, hcom) : child);
+      if (hcomTurn && !hcom)
+        turnRows.push({ index: components.length, child });
+      // Pi adds the tool rows of an aborted reply after the reply itself.
+      const abortedTool =
+        abortedTurn !== undefined && child instanceof ToolExecutionComponent;
+      components.push(
+        hcom || hcomTurn || abortedTool ? tint(child, hcom) : child,
+      );
+      if (abortedTurn && abortedTool) abortedTurn.end = components.length;
       if (child instanceof AssistantMessageComponent) {
         const assistant = assistantState(child);
-        if (assistant.userFacing || assistant.interrupted) pending = undefined;
-        boundary = assistant.finished || assistant.interrupted;
+        if (assistant.userFacing || assistant.failed) pending = undefined;
+        // An agent that addresses the user leaves the Hcom chatter, so the turn looks
+        // like a normal one. Only the peer's own message keeps its Hcom panel.
+        if (assistant.userFacing && hcomTurn) {
+          for (const row of turnRows) components[row.index] = row.child;
+          hcomTurn = false;
+        }
+        boundary = assistant.finished || assistant.aborted || assistant.failed;
         if (boundary) {
           previousHcomTurn = hcomTurn;
           hcomTurn = false;
         }
-        if (assistant.finished && pending) {
-          turns.push({
+        if (boundary && pending) {
+          const turn = {
             ...pending,
             end: components.length,
-            open: isOpen(pending.prompt, pending.update),
+            open: isOpen(pending.prompt),
             working: false,
-          });
+          };
+          turns.push(turn);
+          if (assistant.aborted) abortedTurn = turn;
           pending = undefined;
         }
       }
     }
-    // Only the current live run can fold an unfinished update. Historical incomplete
-    // turns stay visible, and interruptions and user-facing tools clear the candidate.
-    if (
-      pending &&
-      workingPrompt !== undefined &&
-      pending.prompts.includes(workingPrompt)
-    ) {
+    // The last turn can be unfinished: it is live, or its run stopped without a reply.
+    // Failures, user-facing tools and human prompts clear the candidate.
+    if (pending) {
+      let end = components.length;
+      // Pi appends status lines, such as toggle notices, to the transcript. Keep the
+      // newest one out of the live turn, so that a fold does not hide it.
+      const [spacer, status] = chat.children.slice(-2);
+      if (spacer instanceof Spacer && status instanceof Text) {
+        end -= 2;
+        components.splice(end, 2, spacer, status);
+      }
       turns.push({
         ...pending,
-        end: components.length,
-        open: isOpen(pending.prompt, pending.update),
-        working: true,
+        end,
+        open: isOpen(pending.prompt),
+        working:
+          workingPrompt !== undefined && pending.prompts.includes(workingPrompt),
       });
     }
     // Combine neighboring turns with the same visibility, keeping their full components
@@ -446,12 +467,12 @@ export function foldUpdates(
     isCompletedCollapsed(prompt: string) {
       return project().collapsed.has(prompt);
     },
-    toggle() {
-      visibility =
-        VISIBILITY[(VISIBILITY.indexOf(visibility) + 1) % VISIBILITY.length];
+    /** Switch between hidden and shown peer turns. Returns whether they are shown now. */
+    toggle(): boolean {
+      showAll = !showAll;
       overrides = new WeakMap();
       requestRender();
-      return visibility;
+      return showAll;
     },
     dispose() {
       chat.render = render;
@@ -507,26 +528,17 @@ export default function (pi: ExtensionAPI) {
         refreshBackground();
         // The raw Ctrl-H byte is also Backspace on legacy terminals. Only consume
         // a distinct Ctrl-H key event, such as Kitty's CSI-u sequence.
-        let noticeTimer: ReturnType<typeof setTimeout> | undefined;
         const unsubscribe = ctx.ui.onTerminalInput((data) => {
           if (data === "\b" || !matchesKey(data, "ctrl+h")) return undefined;
-          if (!isKeyRelease(data) && !isKeyRepeat(data)) {
-            ctx.ui.setStatus(
-              HCOM_VISIBILITY_STATUS,
-              `Hcom: ${VISIBILITY_LABEL[current.toggle()]}`,
+          if (!isKeyRelease(data) && !isKeyRepeat(data))
+            ctx.ui.notify(
+              `Agent bus turns: ${current.toggle() ? "visible" : "hidden"}`,
             );
-            clearTimeout(noticeTimer);
-            noticeTimer = setTimeout(() => {
-              ctx.ui.setStatus(HCOM_VISIBILITY_STATUS, undefined);
-            }, 2000);
-          }
           return { consume: true };
         });
         return {
           ...empty,
           dispose() {
-            clearTimeout(noticeTimer);
-            ctx.ui.setStatus(HCOM_VISIBILITY_STATUS, undefined);
             unsubscribe();
             unsubscribeColors();
             revision++;
@@ -540,13 +552,13 @@ export default function (pi: ExtensionAPI) {
   });
   pi.on("before_agent_start", (event, ctx) => {
     activePrompt =
-      ctx.hasUI && event.messageType === "user" && hcomMessage(event.prompt)
+      ctx.hasUI && event.messageType === "user" && peerUpdate(event.prompt)
         ? event.prompt
         : undefined;
     folds?.setWorkingPrompt(activePrompt);
-    if (activePrompt !== undefined && peerUpdate(activePrompt)) {
+    if (activePrompt !== undefined) {
       event.systemPromptOptions?.promptGuidelines.push(
-        "Routine Hcom update turns are usually collapsed in Pi's transcript. Process the update and update the supervisor board when relevant. Keep the final reply brief and avoid repeating the peer's update. Use the questionnaire for a decision that requires the user. Collapsed turns do not ring the auto bell. Use the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent when the user needs to act.",
+        "Turns that an Hcom peer starts, including requests, are collapsed in Pi's transcript, so the user does not see your reply. Process the message and update the supervisor board when relevant. Keep the final reply brief and avoid repeating the peer's message. Use the questionnaire for a decision that requires the user. Collapsed turns do not ring the auto bell. Use the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent when the user needs to act.",
       );
     }
   });
