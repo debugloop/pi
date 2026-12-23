@@ -147,3 +147,28 @@ test("bigboss Hcom messages count as user turns", () => {
   ].map(text => ({ type: "message", message: { role: "user", content: [{ type: "text", text }] } }));
   assert.equal(sessionStats(entries).typed, 3);
 });
+
+test("the bar shows the speed of the last complete reply", () => {
+  const reply = (output, durationMs, stopReason) => ({
+    type: "message",
+    message: { role: "assistant", usage: { output }, durationMs, stopReason },
+  });
+  const branch = [];
+  const h = harness("claude-code", branch);
+  assert.doesNotMatch(h.render(), /tok\/s/);
+  branch.push(reply(500, 10_000, "toolUse"));
+  assert.match(h.render().split("\n")[0], /50 tok\/s · work 10s · tools 0s$/);
+  branch.push(reply(1, 10_000, "aborted"), reply(0, 10_000, "error"));
+  assert.match(h.render(), /50 tok\/s/);
+  branch.push(reply(820, 10_000, "stop"));
+  assert.match(h.render(), /82 tok\/s/);
+});
+
+test("the bar counts compactions, also those copied into a fork", () => {
+  const branch = [];
+  const h = harness("claude-code", branch);
+  assert.doesNotMatch(h.render(), /⟳/);
+  branch.push({ type: "compaction" }, { type: "compaction" });
+  assert.match(h.render().split("\n")[1], /%\/500k 2⟳/);
+  assert.equal(sessionStats(branch, branch.length).compactions, 2);
+});

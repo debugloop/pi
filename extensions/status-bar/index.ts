@@ -21,6 +21,10 @@ export interface Stats {
   workedMs: number;
   toolMs: number;
   typed: number;
+  /** Compactions behind the current context, including those a fork copied from its parent. */
+  compactions: number;
+  /** Output speed of the last complete reply. The time includes the wait for the first token. */
+  tokensPerSecond?: number;
 }
 
 export interface BarInput {
@@ -131,9 +135,12 @@ export function sessionStats(entries: any[], from = 0): Stats {
   let overageCost = 0;
   let lastClaudeWindows: any;
   let cacheHitPercent: number | undefined;
+  let compactions = 0;
+  let tokensPerSecond: number | undefined;
   entries.forEach((entry, i) => {
     const message = entry.type === "message" ? entry.message : undefined;
     const counted = i >= from;
+    if (entry.type === "compaction") compactions++;
     const usage =
       entry.type === "usage" ? entry.usage
       : message?.role === "assistant" || message?.role === "toolResult" ? message.usage
@@ -147,6 +154,8 @@ export function sessionStats(entries: any[], from = 0): Stats {
     const entryCost = counted ? (usage?.cost?.total ?? 0) : 0;
     cost += entryCost;
     if (message?.role !== "assistant") return;
+    const complete = message.stopReason !== "aborted" && message.stopReason !== "error";
+    if (complete && usage?.output > 0 && message.durationMs > 0) tokensPerSecond = usage.output / (message.durationMs / 1000);
     if (message.provider === "claude-code") {
       const rate = message.diagnostics?.find((d: any) => d.type === "claude-code.rate-limit")?.details;
       if (rate?.isUsingOverage === true) overageCost += entryCost;
@@ -161,7 +170,7 @@ export function sessionStats(entries: any[], from = 0): Stats {
     { label: "5h", used: lastClaudeWindows?.five_hour?.utilization },
     { label: "7d", used: lastClaudeWindows?.seven_day?.utilization },
   ].filter(w => Number.isFinite(w.used)).map(w => ({ label: w.label, percent: w.used * 100 }));
-  return { cost, overageCost, ...(windows.length ? { claudeLimits: { windows } } : {}), workedMs: modelMs + toolMs, toolMs, typed, ...(cacheHitPercent === undefined ? {} : { cacheHitPercent }) };
+  return { cost, overageCost, ...(windows.length ? { claudeLimits: { windows } } : {}), workedMs: modelMs + toolMs, toolMs, typed, compactions, ...(cacheHitPercent === undefined ? {} : { cacheHitPercent }), ...(tokensPerSecond === undefined ? {} : { tokensPerSecond }) };
 }
 
 function home(path: string): string {
@@ -183,13 +192,16 @@ export function renderBar(style: Style, input: BarInput, width: number, renderBa
   const { stats } = input;
 
   const usage: string[] = [];
+  const context: string[] = [];
   if (input.contextCap > 0) {
-    if (input.contextTokens == null) usage.push(dim(`?/${tokens(input.contextCap)}`));
+    if (input.contextTokens == null) context.push(dim(`?/${tokens(input.contextCap)}`));
     else {
       const percent = (input.contextTokens / input.contextCap) * 100;
-      usage.push(level(style, percent, dim(`${percent.toFixed(1)}%/${tokens(input.contextCap)}`)));
+      context.push(level(style, percent, dim(`${percent.toFixed(1)}%/${tokens(input.contextCap)}`)));
     }
   }
+  if (stats.compactions > 0) context.push(dim(`${stats.compactions}⟳`));
+  if (context.length) usage.push(context.join(" "));
   if (stats.cost > 0) {
     const extra = stats.overageCost > 0 ? style.fg("warning", `+${money(stats.overageCost)}`) : "";
     usage.push(dim(money(stats.cost - stats.overageCost)) + extra);
@@ -198,7 +210,10 @@ export function renderBar(style: Style, input: BarInput, width: number, renderBa
   if (stats.cacheHitPercent !== undefined && stats.cacheHitPercent < CACHE_ALERT_PERCENT)
     usage.push(style.fg("warning", `CH${stats.cacheHitPercent.toFixed(0)}%`));
 
-  const work = stats.workedMs > 0 ? dim(`work ${span(stats.workedMs)}`) + sep + dim(`tools ${span(stats.toolMs)}`) : "";
+  const work = [
+    ...(stats.tokensPerSecond === undefined ? [] : [`${Math.round(stats.tokensPerSecond)} tok/s`]),
+    ...(stats.workedMs > 0 ? [`work ${span(stats.workedMs)}`, `tools ${span(stats.toolMs)}`] : []),
+  ].map(dim).join(sep);
   const limits = (stats.limits?.windows ?? [])
     .map((w) => level(style, w.percent, dim(`${Math.round(w.percent)}%`)))
     .join(dim("/"));
@@ -254,7 +269,7 @@ export default function (pi: ExtensionAPI) {
       const unsubscribe = footerData.onBranchChange(() => tui.requestRender());
       let cacheKey = "";
       let agent: string | undefined;
-      let cached: Stats = { cost: 0, overageCost: 0, workedMs: 0, toolMs: 0, typed: 0 };
+      let cached: Stats = { cost: 0, overageCost: 0, workedMs: 0, toolMs: 0, typed: 0, compactions: 0 };
       return {
         dispose() {
           unsubscribe();
