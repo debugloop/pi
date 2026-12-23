@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { initTheme } from "@earendil-works/pi-coding-agent";
-import { Container, Image, setCapabilities, Text } from "@earendil-works/pi-tui";
-import present, { fit, sizeReport } from "../index.ts";
+import { Container, getCellDimensions, Image, setCapabilities, Text } from "@earendil-works/pi-tui";
+import present, { fit, sizeReport, windowReport } from "../index.ts";
 
 initTheme("dark");
 const root = mkdtempSync(join(tmpdir(), "present-test-"));
@@ -111,8 +111,7 @@ test("inspect of a diagram over 2000 px returns a transparent PNG within 2000 px
 
 test("invalid input fails with a message the agent can act on", async (t) => {
 	const cases = [
-		[{}, /exactly one/],
-		[{ mermaid: "a", path: "b" }, /exactly one/],
+		[{ mermaid: "a", path: "b" }, /not both/],
 		[{ mermaid: "flowchart LR\n  A -->" }, /mmdc failed/],
 		[{ path: join(root, "s.jsonl") }, /Not a supported image|ENOENT/],
 	];
@@ -134,8 +133,10 @@ test("the size report gives the natural size, the window, and the rows the image
 		// [width, height, expected text]
 		[1200, 90, /natural size 400×30 px .* window is 1900×1360 px; at this width it takes 8 of 68 rows, at 470% of the natural size\./],
 		[3204, 270, /natural size 1068×90 px .* at 176% of the natural size\./],
-		[9000, 267, /natural size 3000×89 px .* at 63% of the natural size, text is smaller than comfortable; it reads well from a window 2810 px wide\./],
-		[1077, 2172, /natural size 359×724 px .* it takes 94 rows, more than the 68-row screen, at 260% of the natural size\./],
+		[9000, 267, /natural size 3000×89 px .* at 63% of the natural size, text is smaller than comfortable; it reads well from a window 2810 px wide \(1\.5× the current width, 5 rows\); the user can do that on demand\./],
+		[15000, 267, /window 4670 px wide \(2\.5× .* only for an exceptional diagram\./],
+		[21000, 267, /window 6530 px wide \(3\.4× .* change the layout or split the diagram\./],
+		[1077, 2172, /natural size 359×724 px .* it takes 190 rows, more than the 68-row screen, so the user must scroll, at 524% of the natural size\./],
 	];
 	for (const [width, height, expected] of cases) {
 		await t.test(`${width}×${height}`, () => assert.match(sizeReport(width, height, { kind: "mermaid", scale: 3 }, screen, 1000), expected));
@@ -148,6 +149,28 @@ test("the size report gives the natural size, the window, and the rows the image
 		assert.match(report, /^The file is 25848×1611 px; it is shown from a 10000×623 px copy\. .* at 7% of the file size\.$/);
 		assert.doesNotMatch(report, /natural|comfortable/);
 	});
+});
+
+test("a tall image fills the width that the size report names", async () => {
+	const chain = Array.from({ length: 12 }, (_, i) => `N${i}[step ${i}]`).join(" --> ");
+	const result = await tool.execute("tall", { mermaid: `flowchart TD\n  ${chain}` }, undefined, undefined, ctx);
+	const { width, height } = result.details;
+	assert.ok(height > 3 * width);
+	setCapabilities({ images: "kitty", trueColor: true, hyperlinks: true });
+	const lines = render(result, {}).children[0].render(62);
+	const cell = getCellDimensions();
+	const screen = { columns: 62, rows: 50, cellWidth: cell.widthPx, cellHeight: cell.heightPx };
+	assert.match(lines[0], /[,G]c=60,/);
+	assert.ok(Math.abs(lines.length - fit(width, height, screen, 80).rows) <= 1);
+	assert.ok(lines.length > 50);
+});
+
+test("without an image, present returns the window size and the shapes that fit", async () => {
+	const report = windowReport({ columns: 84, rows: 56, cellWidth: 10, cellHeight: 21 });
+	assert.match(report, /window is 840×1176 px \(84×56 cells\)\. .* at most 881 px wide and at least 0\.7 times .* at most 1784 px wide and at least 1\.4 times/);
+	const result = await tool.execute("size", {}, undefined, undefined, ctx);
+	assert.match(result.content[0].text, /terminal window/);
+	assert.ok(render(result, {}) instanceof Text);
 });
 
 test("present stays active only in a terminal session the user watches", async (t) => {

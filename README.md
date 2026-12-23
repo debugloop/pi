@@ -259,9 +259,14 @@ so the image costs no context. The tool is active only in an interactive
 terminal session that is not a headless hcom agent. `inspect: true` also returns the image,
 downscaled to 2000 px, when the agent must check the render.
 
+An image fills the window width, up to `terminal.imageWidthCells`, and has no height limit.
+The user can widen the window but not make it higher. Without arguments, the tool returns
+the window size and the diagram shapes that are readable in it without scrolling. The size
+report also says how much wider the window must be, if the text is too small. With `inspect: true`,
+Pi draws the image itself and still limits its height.
+
 Mermaid renders with `mmdc` from Pi's runtime `PATH`, in the theme from
-`mermaid.json`, at scale 3 with no size cap. The terminal fits the image to
-`terminal.imageWidthCells`. Each image is stored as
+`mermaid.json`, at scale 3 or lower, so that no side exceeds 10000 px. Each image is stored as
 `<session>.images/<tool-call-id>.png` next to the session file, so it shows
 again after a reload or resume. Deleting a session file leaves that directory.
 

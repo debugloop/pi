@@ -32,19 +32,25 @@ export interface Screen {
 	cellHeight: number;
 }
 
-/** Where pi-tui's Image puts the image: a box as wide as allowed and about square, scaled to fit. */
+// pi-tui limits an image to a square box by default, which makes a tall image narrow. The user can scroll
+// but cannot make the window higher, so the width always wins.
+const UNLIMITED_ROWS = 100_000;
+
+/** The size of the shown image: as wide as allowed, and as high as that makes it. */
 export function fit(width: number, height: number, screen: Screen, maxWidthCells: number) {
 	const columns = Math.max(1, Math.min(screen.columns - 2, maxWidthCells));
 	const boxWidth = columns * screen.cellWidth;
-	const boxHeight = Math.ceil(boxWidth / screen.cellHeight) * screen.cellHeight;
-	const scale = Math.min(boxWidth / width, boxHeight / height);
-	return { rows: Math.max(1, Math.ceil((height * scale) / screen.cellHeight)), widthPx: width * scale };
+	return { rows: Math.max(1, Math.ceil((height * boxWidth) / width / screen.cellHeight)), widthPx: boxWidth };
 }
 
 // Below this share of the natural size, diagram text is no longer comfortable to read. Calibrated
 // in kitty: 58% was barely readable, and the user found 93% the smallest size that reads well.
 // The user widens the window to fix it.
 const COMFORTABLE_SHARE = 0.93;
+
+// How far the user widens the window: on demand, and for an exceptional diagram.
+const EASY_WIDENING = 2;
+const MAX_WIDENING = 3;
 
 /**
  * Where the shown image came from. Mermaid has a natural size, where its text is readable.
@@ -69,14 +75,31 @@ export function sizeReport(width: number, height: number, source: Source, screen
 	const parts = [
 		shown.rows <= screen.rows
 			? `it takes ${shown.rows} of ${screen.rows} rows`
-			: `it takes ${shown.rows} rows, more than the ${screen.rows}-row screen`,
+			: `it takes ${shown.rows} rows, more than the ${screen.rows}-row screen, so the user must scroll`,
 		`at ${Math.round(share * 100)}% of the ${mermaid ? "natural" : "file"} size`,
 	];
 	if (mermaid && share < COMFORTABLE_SHARE) {
 		const nice = Math.ceil(baseWidth * COMFORTABLE_SHARE) + 2 * screen.cellWidth;
-		parts.push(`text is smaller than comfortable; it reads well from a window ${nice} px wide`);
+		const factor = nice / (screen.columns * screen.cellWidth);
+		const rows = Math.ceil((baseHeight * COMFORTABLE_SHARE) / screen.cellHeight);
+		const advice = factor <= EASY_WIDENING ? "the user can do that on demand"
+			: factor <= MAX_WIDENING ? "the user does that only for an exceptional diagram"
+			: "that is too wide, so change the layout or split the diagram";
+		parts.push(`text is smaller than comfortable; it reads well from a window ${nice} px wide ` +
+			`(${factor.toFixed(1)}× the current width, ${rows} rows); ${advice}`);
 	}
 	return `${base} The terminal window is ${windowPx}; at this width ${parts.join(", ")}.`;
+}
+
+/** What an agent needs before it draws: the window, and the shapes that are readable without scrolling. */
+export function windowReport(screen: Screen | undefined): string {
+	if (!screen) return "The terminal window size is unknown.";
+	const width = screen.columns * screen.cellWidth, height = screen.rows * screen.cellHeight;
+	const shape = (factor: number) =>
+		`${Math.floor((width * factor - 2 * screen.cellWidth) / COMFORTABLE_SHARE)} px wide and at least ${((width * factor) / height).toFixed(1)} times as wide as high`;
+	return `The terminal window is ${width}×${height} px (${screen.columns}×${screen.rows} cells). ` +
+		"An image fills the window width. A diagram is readable and needs no scrolling when its natural size is at most " +
+		`${shape(1)}. If the user doubles the window width: at most ${shape(EASY_WIDENING)}.`;
 }
 
 function currentScreen(): Screen | undefined {
@@ -198,13 +221,14 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Show a Mermaid diagram or an image file to the user inline in the terminal. " +
 			"The image does not enter your context: you get its stored path, its natural size (Mermaid) or file size, the terminal window size, and how many terminal rows it takes. " +
-			"Pass exactly one of mermaid or path. Mermaid renders in the house dark theme on a transparent background. " +
+			"Pass mermaid or path, not both. Pass neither to get only the terminal window size and the diagram shapes that fit it. Mermaid renders in the house dark theme on a transparent background. " +
 			"Set inspect to true only when you must check the rendered result yourself; it adds the image to your context.",
 		promptSnippet: "Show a Mermaid diagram or an image file to the user without adding it to your context",
 		promptGuidelines: [
 			"Use present to show a diagram to the user in chat. The terminal does not render ```mermaid blocks; pass the Mermaid source to present instead. Keep ```mermaid blocks for files, GitHub, and other Markdown that a renderer reads.",
 			"Use present instead of read to show an image the user should see. Use read only when you need to look at the image yourself.",
-			"Use present with a layout that fits one screen, if the diagram allows it. The screen height is fixed. The width is not: the user can widen the terminal window to about 2500 px most of the time, and to 5000 px for a massive graph. The natural size in the present result is the size at which its text is readable. If the result says the image takes more rows than the screen, change the layout, for example the direction, or split the diagram, and present it again. If it says the text is smaller than comfortable, keep the layout when the window width it names is within those limits; the user widens the window.",
+			"Before you draw a diagram with more than a few nodes, call present without arguments to get the window size. An image always fills the window width, so its height follows from its shape. The user can widen the window but not make it higher: double the width on demand, triple it only for an exceptional diagram.",
+			"For a present diagram, readable text comes first. No scrolling comes second: prefer a wide layout, for example flowchart LR, over a tall one. If the result says that the text is too small, tell the user the window width it names, or change the layout when that is too wide. If it says that the user must scroll, try one wider layout, and keep the tall one only if the wider one is not readable.",
 		],
 		parameters: Type.Object({
 			mermaid: Type.Optional(Type.String({ description: "Mermaid source to render." })),
@@ -214,8 +238,9 @@ export default function (pi: ExtensionAPI) {
 			),
 		}),
 		async execute(toolCallId, params, signal, _onUpdate, ctx) {
-			if ((params.mermaid === undefined) === (params.path === undefined)) {
-				throw new Error("Pass exactly one of mermaid or path.");
+			if (params.mermaid !== undefined && params.path !== undefined) throw new Error("Pass mermaid or path, not both.");
+			if (params.mermaid === undefined && params.path === undefined) {
+				return { content: [{ type: "text", text: windowReport(currentScreen()) }], details: undefined };
 			}
 			const dir = imageDir(ctx);
 			await mkdir(dir, { recursive: true });
@@ -246,7 +271,7 @@ export default function (pi: ExtensionAPI) {
 			const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
 			const what = args.mermaid !== undefined
 				? `mermaid (${args.mermaid.split("\n").length} lines)`
-				: (args.path ?? "");
+				: (args.path ?? "window size");
 			text.setText(theme.fg("toolTitle", theme.bold("present ")) + theme.fg("muted", what));
 			return text;
 		},
@@ -268,7 +293,7 @@ export default function (pi: ExtensionAPI) {
 					readFileSync(details.path).toString("base64"),
 					"image/png",
 					{ fallbackColor: (s) => theme.fg("toolOutput", s) },
-					{ maxWidthCells: maxWidthCells(), filename: details.path },
+					{ maxWidthCells: maxWidthCells(), maxHeightCells: UNLIMITED_ROWS, filename: details.path },
 					{ widthPx: details.width, heightPx: details.height },
 				),
 			);
