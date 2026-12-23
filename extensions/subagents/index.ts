@@ -67,6 +67,12 @@ function trimReadOnlyPrompt(agentDir: string) {
   };
 }
 
+// These tools address the user. Only the parent does that.
+const parentOnlyTools = ["bell", "questionnaire", "present"];
+// A startup that hangs must not hold back the next one for longer than this.
+const startupLimitMs = 10_000;
+const loginRetryDelayMs = 500;
+
 const scratchDir = "/tmp";
 
 // Returns the real target of a scratch file, or undefined when it is outside scratchDir. Symlinks are resolved
@@ -99,6 +105,7 @@ export default function (pi: ExtensionAPI) {
   let selected: string | undefined, widgetTui: TUI | undefined;
   let unsubscribeInput: (() => void) | undefined, viewer: AbortController | undefined;
   let prompts = 0, generation = 0;
+  let lastStartup = Promise.resolve();
   // A queued follow-up cannot be withdrawn, so completions wait here until the parent is idle and
   // are dropped once get_subagent_result has returned them.
   const pendingNotices = new Set<Job>();
@@ -202,7 +209,31 @@ export default function (pi: ExtensionAPI) {
     return { content: [{ type: "text" as const, text: `${resume ? "Resumed" : "Started"} ${job.id}: ${job.description}. Completion will notify you. Use get_subagent_result(wait: true) only if this result blocks your next action.` }], details: snapshot(job) };
   }
 
+  // Children that start together often fail their login check, so they start one after the other.
+  // Resolves when the caller may start. The caller calls the result when its startup is over.
+  async function startupSlot(): Promise<() => void> {
+    const previous = lastStartup;
+    let release = () => {};
+    lastStartup = new Promise(resolve => { release = resolve; });
+    await previous;
+    setTimeout(release, startupLimitMs).unref();
+    return release;
+  }
+
+  // Pi checks the login before it starts the run, so a prompt that fails there has sent nothing.
+  async function promptChild(job: Job, session: AgentSession, prompt: string, onStarted: () => void) {
+    let started = false;
+    const attempt = () => session.prompt(prompt, { preflightResult: () => { started = true; onStarted(); } });
+    try { await attempt(); }
+    catch (error) {
+      if (started || !(error instanceof Error && error.message.startsWith("No API key found"))) throw error;
+      await new Promise(resolve => setTimeout(resolve, loginRetryDelayMs));
+      if (!job.cancel) await attempt();
+    }
+  }
+
   async function run(job: Job, input: RunInput, ctx: ExtensionContext, model: SelectedModel, resume: boolean) {
+    let endStartup = () => {};
     try {
       const agentDir = getAgentDir();
       const { cwd } = ctx;
@@ -224,7 +255,8 @@ export default function (pi: ExtensionAPI) {
           ...(readOnly ? [`This task is read-only. Do not change files or run commands that change state. The one exception: you can write new files below ${scratchDir}, for example a report that the task asks for.`] : []),
         ],
       });
-      await resourceLoader.reload();
+      endStartup = await startupSlot();
+      if (!job.cancel) await resourceLoader.reload();
       if (job.cancel) { job.status = "cancelled"; return; }
       const sessionManager = resume ? SessionManager.open(job.sessionFile!, undefined, cwd)
         : SessionManager.create(cwd, path.join(agentDir, "subagents", parentId), { parentSession });
@@ -235,7 +267,7 @@ export default function (pi: ExtensionAPI) {
       }
       const { session, extensionsResult } = await createAgentSession({
         cwd, agentDir, settingsManager, resourceLoader, sessionManager,
-        model, thinkingLevel,
+        model, thinkingLevel, excludeTools: parentOnlyTools,
         ...(readOnly ? { tools: ["read", "write", "bash", "grep", "find", "ls", "web_search", "web_fetch", "mcp__*"] } : {}),
       });
       job.session = session;
@@ -258,7 +290,7 @@ export default function (pi: ExtensionAPI) {
       });
       await session.bindExtensions({ mode: "print" });
       if (!job.cancel) {
-        const prompting = session.prompt(input.prompt);
+        const prompting = promptChild(job, session, input.prompt, endStartup);
         job.prompting = true;
         for (const message of job.steering ?? []) await session.steer(message);
         job.steering = undefined;
@@ -272,6 +304,7 @@ export default function (pi: ExtensionAPI) {
       job.status = job.cancel ? "cancelled" : "error";
       job.text = [job.text, error instanceof Error ? error.message : String(error)].filter(Boolean).join("\n");
     } finally {
+      endStartup();
       if (job.session) {
         try {
           await job.session.abort();

@@ -111,6 +111,10 @@ example for a report. Its shell has no such limit, so Explore is not a security 
 Explore also omits all skills, the profile `AGENTS.md`, and the shared `AGENTS.md`. It keeps
 the repository's own `AGENTS.md`. Put any other rule or file path that it needs in the prompt.
 
+Children have no `bell`, `questionnaire` or `present` tool, because only the parent addresses the user.
+Children start one after the other and then run in parallel, because login checks often fail when many children
+start together. A child whose login check fails tries once more.
+
 Set `thinking` on `Agent` or `resume_subagent` to choose the thinking level for one run.
 The default is the parent's current level. The call fails if the child model does not support the level.
 

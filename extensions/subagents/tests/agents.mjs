@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, test } from "node:test";
-import { SessionManager, initTheme } from "@earendil-works/pi-coding-agent";
+import { ModelRuntime, SessionManager, initTheme } from "@earendil-works/pi-coding-agent";
 import { compositeTuiLine, visibleWidth } from "@earendil-works/pi-tui";
 import { renderTable } from "../../pin-table/index.ts";
 import extension from "../index.ts";
@@ -516,6 +516,64 @@ test("the Tool column shows a tool that still runs after a parallel one ends", a
   assert.equal(tool(), "bash", [...seen].join(", "));
   await writeFile(path.join(h.root, "release"), "");
   await h.finish(id);
+});
+
+// Replaces Pi's login check for the children of one test.
+function loginCheck(t, check) {
+  t.mock.method(ModelRuntime.prototype, "hasConfiguredAuth", () => false);
+  return t.mock.method(ModelRuntime.prototype, "checkAuth", check);
+}
+
+test("children start one after the other and then run in parallel", async t => {
+  const h = await harness();
+  let checking = 0, most = 0;
+  loginCheck(t, async () => {
+    most = Math.max(most, ++checking);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    checking--;
+    return { type: "api_key", source: "fixture" };
+  });
+  const names = ["hold:a", "hold:b", "hold:c"];
+  const children = await Promise.all(names.map(name => h.start(name)));
+  while (h.state.held.size < names.length) await new Promise(resolve => setTimeout(resolve, 5));
+  assert.equal(most, 1);
+  for (const release of h.state.held.values()) release();
+  for (const { id } of children) assert.equal((await h.finish(id)).details.status, "completed");
+});
+
+test("a failed login check is retried once and does not block the next child", async t => {
+  const h = await harness();
+  let failures = 1;
+  const check = loginCheck(t, async () => failures-- > 0 ? undefined : { type: "api_key", source: "fixture" });
+  const first = await h.start("recovers", { run_in_background: false });
+  assert.equal(first.result.details.status, "completed");
+  assert.equal(h.state.requests.length, 1);
+  failures = 2;
+  const before = check.mock.callCount();
+  const [failed, next] = await Promise.all([h.start("fails"), h.start("next")]);
+  const result = await h.finish(failed.id);
+  assert.equal(result.details.status, "error");
+  assert.match(result.content[0].text, /No API key found/);
+  assert.equal((await h.finish(next.id)).details.status, "completed");
+  assert.equal(check.mock.callCount() - before, 3);
+});
+
+test("a child that is cancelled before its login retry does not start", async t => {
+  const h = await harness();
+  const failed = new Promise(resolve => loginCheck(t, async () => { resolve(); return undefined; }));
+  const { id } = await h.start("cancelled");
+  await failed;
+  await h.call("cancel_subagent", { agent_id: id });
+  assert.equal((await h.finish(id)).details.status, "cancelled");
+  assert.equal(ModelRuntime.prototype.checkAuth.mock.callCount(), 1);
+  assert.equal(h.state.requests.length, 0);
+});
+
+test("children cannot address the user", async () => {
+  const h = await harness([path.join(here, "../../bell/index.ts")]);
+  await h.start("tools", { run_in_background: false });
+  assert.ok(h.state.toolsets[0].includes("bash"));
+  assert.ok(!h.state.toolsets[0].includes("bell"));
 });
 
 test("a completion notice shows its text without the message type", async () => {
