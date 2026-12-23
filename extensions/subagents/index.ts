@@ -29,7 +29,7 @@ type RunInput = { prompt: string; run_in_background?: boolean; max_turns?: numbe
 type SelectedModel = NonNullable<ExtensionContext["model"]>;
 type Job = Record & {
   session?: AgentSession; done?: Promise<void>; cancel?: boolean; notify?: boolean; delivered?: boolean;
-  activity?: string; turns?: number; failure?: string; prompting?: boolean; steering?: string[]; hidden?: boolean;
+  runningTools?: Map<string, string>; turns?: number; failure?: string; prompting?: boolean; steering?: string[]; hidden?: boolean;
 };
 const recordType = "local-subagent";
 const self = realpathSync(fileURLToPath(import.meta.url));
@@ -117,8 +117,9 @@ export default function (pi: ExtensionAPI) {
   }
 
   function visibleJobs() {
-    return [...jobs.values()].filter(job => job.status === "running").concat(
-      [...jobs.values()].filter(job => job.status !== "running" && !job.hidden).slice(-3));
+    const finished = [...jobs.values()].filter(job => job.status !== "running" && !job.hidden)
+      .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
+    return [...jobs.values()].filter(job => job.status === "running").concat(finished.slice(-3));
   }
 
   function snapshot(job: Job): Record {
@@ -135,7 +136,7 @@ export default function (pi: ExtensionAPI) {
     const marker = selected ? (selected === job.id ? "› " : "  ") : "";
     const duration = `${(((job.completedAt ?? Date.now()) - job.startedAt) / 1000).toFixed(1)}s`;
     return {
-      cells: [marker + job.description, label, duration, job.tokens ? formatTokens(job.tokens) : "", formatCost(job.cost), job.activity ?? ""],
+      cells: [marker + job.description, label, duration, job.tokens ? formatTokens(job.tokens) : "", formatCost(job.cost), [...job.runningTools?.values() ?? []].at(-1) ?? ""],
       tones: ["normal", tone, "muted", "muted", "muted", "muted"],
     };
   }
@@ -143,6 +144,7 @@ export default function (pi: ExtensionAPI) {
   function overview() {
     if (!context?.hasUI) return;
     const rows = visibleJobs();
+    if (!rows.some(job => job.id === selected)) selected = undefined;
     const active = rows.some(job => job.status === "running");
     if (!active && timer) { clearInterval(timer); timer = undefined; }
     show(rows.length ? {
@@ -242,8 +244,8 @@ export default function (pi: ExtensionAPI) {
           job.tokens += usage.input + usage.output + usage.cacheRead + usage.cacheWrite;
           job.cost += usage.cost.total;
         }
-        if (event.type === "tool_execution_start") job.activity = event.toolName;
-        if (event.type === "tool_execution_end") job.activity = undefined;
+        if (event.type === "tool_execution_start") (job.runningTools ??= new Map()).set(event.toolCallId, event.toolName);
+        if (event.type === "tool_execution_end") job.runningTools?.delete(event.toolCallId);
         if (event.type === "turn_end" && event.message.role === "assistant" && event.message.stopReason === "toolUse" && (job.turns = (job.turns ?? 0) + 1) >= (input.max_turns ?? 20)) {
           job.failure = "Child turn limit reached.";
           void session.abort();
@@ -275,7 +277,7 @@ export default function (pi: ExtensionAPI) {
         finally { job.sessionLeafId = job.session.sessionManager.getLeafId() ?? undefined; job.session.dispose(); job.session = undefined; }
       }
       job.completedAt = Date.now();
-      job.activity = undefined;
+      job.runningTools = undefined;
       pi.appendEntry(recordType, snapshot(job));
       overview();
       if (job.notify && !closing) {
@@ -292,10 +294,10 @@ export default function (pi: ExtensionAPI) {
     await done;
   }
 
-  async function stop() {
+  // Cancels all children and drops their notices. The list and its keys keep working.
+  async function settle() {
     generation++;
     closing = true;
-    unsubscribeInput?.(); unsubscribeInput = undefined;
     viewer?.abort(); selected = undefined;
     for (const job of jobs.values()) if (job.status === "running") {
       job.cancel = true;
@@ -303,6 +305,11 @@ export default function (pi: ExtensionAPI) {
     }
     await Promise.allSettled([...jobs.values()].map(job => job.done));
     pendingNotices.clear();
+  }
+
+  async function stop() {
+    unsubscribeInput?.(); unsubscribeInput = undefined;
+    await settle();
     if (timer) { clearInterval(timer); timer = undefined; }
     if (context?.hasUI) show();
   }
@@ -359,7 +366,8 @@ export default function (pi: ExtensionAPI) {
     }
     return { action: "continue" };
   });
-  pi.on("session_before_tree", async () => { await stop(); closing = false; });
+  // The user can still cancel the navigation, and then no session_tree event follows.
+  pi.on("session_before_tree", async () => { await settle(); closing = false; overview(); });
   pi.on("session_tree", (_event, ctx) => restore(ctx));
   pi.on("session_shutdown", stop);
 

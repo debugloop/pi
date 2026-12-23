@@ -474,6 +474,49 @@ test("tree navigation settles jobs on the old branch and restores only the selec
   assert.equal(next.result.details.status, "completed");
 });
 
+const table = h => h.widgets.get("subagents")?.(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120) ?? [];
+
+test("a cancelled tree navigation keeps the list and its keys", async () => {
+  const h = await harness();
+  const ready = new Promise(resolve => { h.state.started = resolve; });
+  await h.start("hold:navigate", { description: "Navigation fixture" });
+  await ready;
+  await h.emit("session_before_tree");
+  assert.ok(table(h).some(line => /^Navigation fixture +cancelled /.test(line)));
+  assert.deepEqual(h.state.key("\u001b[B"), { consume: true });
+  assert.ok(table(h).some(line => line.startsWith("› Navigation fixture")));
+});
+
+test("finished rows are the last three to finish, and a selection leaves with its row", async () => {
+  const h = await harness();
+  const ready = new Promise(resolve => { h.state.started = resolve; });
+  const slow = await h.start("hold:slow", { description: "Slow fixture" });
+  await ready;
+  for (const name of ["One", "Two", "Three"]) await h.start(name, { run_in_background: false, description: name });
+  await new Promise(resolve => setTimeout(resolve, 5));
+  h.state.held.get("hold:slow")();
+  await h.finish(slow.id);
+  const finished = () => table(h).filter(line => / done /.test(line)).map(line => line.replace(/^[› ]*/, "").split(/ {2,}/)[0]);
+  assert.deepEqual(finished(), ["Two", "Three", "Slow fixture"]);
+  h.state.key("\u001b[B");
+  assert.ok(table(h).some(line => line.startsWith("› Two")));
+  await new Promise(resolve => setTimeout(resolve, 5));
+  await h.start("Four", { run_in_background: false, description: "Four" });
+  assert.deepEqual(finished(), ["Three", "Slow fixture", "Four"]);
+  assert.equal(h.state.key("\r"), undefined, "Enter must reach the prompt again");
+});
+
+test("the Tool column shows a tool that still runs after a parallel one ends", async () => {
+  const h = await harness();
+  const { id } = await h.start("parallel", { description: "Parallel fixture" });
+  const tool = () => table(h).find(line => line.startsWith("Parallel fixture"))?.trim().split(/ {2,}/).at(-1);
+  const seen = new Set();
+  for (let i = 0; i < 40; i++) { seen.add(tool()); await new Promise(resolve => setTimeout(resolve, 10)); }
+  assert.equal(tool(), "bash", [...seen].join(", "));
+  await writeFile(path.join(h.root, "release"), "");
+  await h.finish(id);
+});
+
 test("SDK children load native codemode and tool search when the profile enables them", async () => {
   const h = await harness();
   h.settings.defaultTools = ["+codemode", "+tool_search"];

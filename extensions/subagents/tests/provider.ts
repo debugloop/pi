@@ -48,6 +48,13 @@ export default function (pi) {
             message.stopReason = "toolUse";
             message.content = [{ type: "toolCall", id: `read-${Date.now()}`, name: "read", arguments: { path: "sample.txt" } }];
             stream.push({ type: "done", reason: "toolUse", message });
+          } else if (text === "parallel" && context.messages.at(-1)?.role !== "toolResult") {
+            message.stopReason = "toolUse";
+            message.content = [
+              { type: "toolCall", id: "slow", name: "bash", arguments: { command: "until [ -e release ]; do sleep 0.02; done" } },
+              { type: "toolCall", id: "quick", name: "read", arguments: { path: "sample.txt" } },
+            ];
+            stream.push({ type: "done", reason: "toolUse", message });
           } else if (text.startsWith("write:") && context.messages.at(-1)?.role !== "toolResult") {
             message.stopReason = "toolUse";
             message.content = [{ type: "toolCall", id: `write-${Date.now()}`, name: "write", arguments: { path: text.slice(6), content: "report" } }];
