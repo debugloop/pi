@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AssistantMessageComponent,
+  CustomMessageComponent,
   initTheme,
   ToolExecutionComponent,
   UserMessageComponent,
@@ -47,21 +48,22 @@ const answer = (text, stopReason = "stop") =>
 const output = (chat) => chat.render(80).map(stripTerminalSequences).join("\n");
 
 test("match structured peer messages of every intent, preserve user messages", () => {
-  assert.deepEqual(peerUpdate(update()), { senders: ["nara"], count: 1 });
+  assert.deepEqual(peerUpdate(update()), { sources: ["Hcom"], senders: ["nara"], count: 1 });
   assert.deepEqual(
     peerUpdate(
       "<hcom>[2 new messages] | [inform #41] nara -> lead: one | [ack #42] bob -> lead: two</hcom>",
     ),
-    { senders: ["nara", "bob"], count: 2 },
+    { sources: ["Hcom"], senders: ["nara", "bob"], count: 2 },
   );
   assert.equal(peerUpdate(update("bigboss")), undefined);
   assert.deepEqual(peerUpdate(update("nara", "request")), {
+    sources: ["Hcom"],
     senders: ["nara"],
     count: 1,
   });
   assert.deepEqual(
     peerUpdate("<hcom>[new message #43] nara -> lead: untyped</hcom>"),
-    { senders: ["nara"], count: 1 },
+    { sources: ["Hcom"], senders: ["nara"], count: 1 },
   );
   assert.equal(
     peerUpdate(
@@ -117,6 +119,75 @@ test("the toggle hides and shows peer turns of every intent, never user turns", 
   assert.equal(folds.isCompletedCollapsed(routine), true);
   assert.equal(folds.isCompletedCollapsed(request), true);
   folds.dispose();
+});
+
+const notice = (timestamp, ...senders) => ({
+  role: "custom",
+  customType: "background-result",
+  content: "background result",
+  display: true,
+  details: {
+    peerTurn: { sources: ["Subagent"], senders, count: senders.length },
+  },
+  timestamp,
+});
+const noticeRow = (message) =>
+  new CustomMessageComponent(message, (peerMessage) =>
+    Object.assign(new Text(peerMessage.content), { peerMessage }),
+  );
+
+test("a turn that another extension marks folds until the agent addresses the user", () => {
+  const chat = new Container();
+  const folds = foldUpdates(chat, () => {}, THEME);
+  const first = notice(1, "Review", "Lint (failed)");
+  const again = notice(2, "Review");
+  const bell = new AssistantMessageComponent({
+    role: "assistant",
+    content: [{ type: "toolCall", id: "b", name: "bell", arguments: { action: "show" } }],
+    stopReason: "toolUse",
+  });
+  chat.children = [
+    noticeRow(first),
+    answer("routine result"),
+    new UserMessageComponent(update()),
+    answer("peer result"),
+    new UserMessageComponent("human question"),
+    answer("human answer"),
+    noticeRow(again),
+    bell,
+    answer("result for the user"),
+    noticeRow({ ...notice(3), details: {}, content: "other extension" }),
+    answer("other result"),
+  ];
+  assert.match(output(chat), /▸ Subagent \+ Hcom · Review, Lint \(failed\), nara · 3 messages/);
+  assert.match(output(chat), /· 3 messages/, "a second render counts the same");
+  assert.doesNotMatch(output(chat), /routine result|peer result/);
+  assert.match(output(chat), /human answer[^]*result for the user[^]*other extension[^]*other result/);
+  assert.equal(folds.isCompletedCollapsed("background-result:1"), true);
+  assert.equal(folds.isCompletedCollapsed("background-result:2"), false, "the same text can arrive twice");
+  folds.toggle();
+  assert.match(output(chat), /routine result/);
+  folds.dispose();
+});
+
+test("a turn stays visible when Pi changes the private fields of its components", () => {
+  const cases = [
+    ["user text", (prompt) => delete prompt.text],
+    ["reply", (_, reply) => delete reply.lastMessage],
+    ["reply content", (_, reply) => (reply.lastMessage = { stopReason: "stop" })],
+    ["streaming flag", (_, reply) => delete reply.isStreaming],
+  ];
+  for (const [name, change] of cases) {
+    const chat = new Container();
+    const folds = foldUpdates(chat, () => {}, THEME);
+    const prompt = new UserMessageComponent(update());
+    const reply = answer("peer result");
+    chat.children = [prompt, reply];
+    assert.doesNotMatch(output(chat), /peer result/, name);
+    change(prompt, reply);
+    assert.match(output(chat), /peer result/, name);
+    folds.dispose();
+  }
 });
 
 test("collapse complete updates and expand individual rows via click; preserve host chat", () => {
@@ -383,6 +454,16 @@ test("mount in a nested viewport and keep original transcript available", async 
     collapsed,
     false,
     "a later user turn never inherits the hidden state",
+  );
+  const promptGuidelines = [];
+  handlers.before_agent_start(
+    { messageType: "custom", message: notice(5, "Review"), systemPromptOptions: { promptGuidelines } },
+    ctx,
+  );
+  assert.match(promptGuidelines[0], /background result.*action show/);
+  handlers.before_agent_start(
+    { messageType: "custom", message: { ...notice(6), details: undefined } },
+    ctx,
   );
   // The actual lifecycle hooks fold newly arriving work before the assistant responds.
   const completed = chat.children;

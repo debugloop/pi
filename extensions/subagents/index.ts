@@ -8,7 +8,8 @@ import {
   truncateHead, type AgentSession, type ExtensionAPI, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
+import { Box, isKeyRelease, matchesKey, Text, type TUI } from "@earendil-works/pi-tui";
+import type { PeerTurnComponent, PeerTurnDetails } from "../hcom-turns/envelope.ts";
 import { SHOW_EVENT, type Row, type Table, type Tone } from "../pin-table/index.ts";
 import { openTranscript } from "./transcript.ts";
 import { Type } from "typebox";
@@ -112,7 +113,10 @@ export default function (pi: ExtensionAPI) {
       : `Subagents finished:\n${lines.map(line => `- ${line}`).join("\n")}\nUse get_subagent_result with each agent_id for its result.`;
     pi.sendMessage({
       customType: recordType, display: true, content,
-      details: { jobs: unread.map(job => ({ id: job.id, status: job.status })) },
+      details: { peerTurn: {
+        sources: ["Subagent"], count: unread.length,
+        senders: unread.map(job => job.status === "completed" ? job.description : `${job.description} (${states[job.status].label})`),
+      } } satisfies PeerTurnDetails,
     }, { triggerTurn: true, deliverAs: "followUp" });
   }
 
@@ -354,6 +358,12 @@ export default function (pi: ExtensionAPI) {
     }
     overview();
   }
+  // Pi's default rendering adds a label with the message type.
+  pi.registerMessageRenderer(recordType, (message, { outputPad }, theme) => {
+    const box = new Box(outputPad, 1, text => theme.bg("customMessageBg", text));
+    box.addChild(new Text(theme.fg("customMessageText", String(message.content)), 0, 0));
+    return Object.assign(box, { peerMessage: message }) satisfies PeerTurnComponent;
+  });
   pi.on("session_start", (_event, ctx) => restore(ctx));
   pi.on("agent_settled", () => flushNotices());
   pi.on("ui_prompt_start", () => { prompts++; });

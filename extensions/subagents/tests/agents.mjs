@@ -59,6 +59,7 @@ async function harness(extraExtensions = []) {
     } };
   const api = {
     registerTool: tool => tools.set(tool.name, tool),
+    registerMessageRenderer: (type, renderer) => { state.renderer = { type, renderer }; },
     on: (name, handler) => { const list = handlers.get(name) ?? []; list.push(handler); handlers.set(name, list); },
     getSettings: () => settings, getThinkingLevel: () => "off",
     appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
@@ -515,6 +516,21 @@ test("the Tool column shows a tool that still runs after a parallel one ends", a
   assert.equal(tool(), "bash", [...seen].join(", "));
   await writeFile(path.join(h.root, "release"), "");
   await h.finish(id);
+});
+
+test("a completion notice shows its text without the message type", async () => {
+  const h = await harness();
+  const notified = new Promise(resolve => { h.api.sendMessage = resolve; });
+  await h.start("notice", { description: "Notice fixture" });
+  const message = await notified;
+  assert.equal(h.state.renderer.type, message.customType);
+  assert.deepEqual(message.details.peerTurn, { sources: ["Subagent"], senders: ["Notice fixture"], count: 1 });
+  const theme = { fg: (_color, text) => text, bg: (_color, text) => text };
+  const component = h.state.renderer.renderer(message, { outputPad: 1 }, theme);
+  assert.equal(component.peerMessage, message, "hcom-turns reads the message from the component");
+  const text = component.render(200).join("\n");
+  assert.match(text, /Notice fixture/);
+  assert.doesNotMatch(text, /\[local-subagent\]/);
 });
 
 test("SDK children load native codemode and tool search when the profile enables them", async () => {

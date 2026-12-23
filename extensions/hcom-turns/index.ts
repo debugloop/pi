@@ -29,17 +29,19 @@ import {
 } from "@earendil-works/pi-tui";
 
 import {
-  isBigbossPrompt,
-  isHcomPrompt,
-  peerUpdate,
+  type Incoming,
+  incomingCustom,
+  incomingPrompt,
+  type PeerTurnComponent,
   type PeerUpdate,
 } from "./envelope.ts";
+import { assistantReply, userText } from "./pi-messages.ts";
 export { peerUpdate } from "./envelope.ts";
 
 export const COLLAPSED_TURN_QUERY = "hcom-turns:collapsed";
 
 type UpdateTurn = {
-  prompt: UserMessageComponent;
+  prompt: Component;
   update: PeerUpdate;
   prompts: string[];
   start: number;
@@ -58,32 +60,29 @@ function primaryScroll(root: Component): ScrollView | undefined {
   }
 }
 
+function incoming(child: Component): Incoming | undefined {
+  if (child instanceof UserMessageComponent) {
+    const text = userText(child);
+    return text === undefined ? undefined : incomingPrompt(text);
+  }
+  if (child instanceof CustomMessageComponent) {
+    const rendered = child.children.find(
+      (part): part is PeerTurnComponent => "peerMessage" in part,
+    );
+    return rendered && incomingCustom(rendered.peerMessage);
+  }
+}
+
 function assistantState(component: AssistantMessageComponent) {
-  const assistant = component as unknown as {
-    isStreaming: boolean;
-    lastMessage?: {
-      stopReason: string;
-      content: {
-        type: string;
-        name?: string;
-        arguments?: { action?: string };
-      }[];
-    };
-  };
-  const calls =
-    assistant.lastMessage?.content.filter(
-      (block) => block.type === "toolCall",
-    ) ?? [];
+  const reply = assistantReply(component);
+  // End the turn unfolded, so that the user misses nothing.
+  if (!reply)
+    return { finished: false, aborted: false, failed: true, userFacing: false };
+  const { streaming, stopReason, calls } = reply;
   return {
-    finished:
-      !assistant.isStreaming &&
-      assistant.lastMessage?.stopReason === "stop" &&
-      calls.length === 0,
-    aborted:
-      !assistant.isStreaming && assistant.lastMessage?.stopReason === "aborted",
-    failed:
-      !assistant.isStreaming &&
-      ["error", "length"].includes(assistant.lastMessage?.stopReason ?? ""),
+    finished: !streaming && stopReason === "stop" && calls.length === 0,
+    aborted: !streaming && stopReason === "aborted",
+    failed: !streaming && ["error", "length"].includes(stopReason ?? ""),
     userFacing: calls.some(
       (call) =>
         call.name === "questionnaire" ||
@@ -106,13 +105,13 @@ export function foldUpdates(
 ) {
   let showAll = false;
   let workingPrompt: string | undefined;
-  let overrides = new WeakMap<UserMessageComponent, boolean>();
+  let overrides = new WeakMap<Component, boolean>();
   const summaries = new WeakMap<
-    UserMessageComponent,
+    Component,
     { turns: UpdateTurn[]; row: Component }
   >();
   const shaded = new WeakMap<Component, Component>();
-  let palette = { background: "", prompt: "", user: "" };
+  let palette = { background: "", prompt: "", user: "", custom: "" };
   let turnBackground: Color | undefined;
   let promptBackground: Color | undefined;
   const render = chat.render;
@@ -154,7 +153,12 @@ export function foldUpdates(
       render(width) {
         const source = child.render(width);
         const background = prompt ? palette.prompt : palette.background;
-        const original = prompt ? palette.user : undefined;
+        const custom = child instanceof CustomMessageComponent;
+        const original = prompt
+          ? custom
+            ? palette.custom
+            : palette.user
+          : undefined;
         if (!background) return source;
         if (
           cache?.source === source &&
@@ -163,8 +167,14 @@ export function foldUpdates(
           cache.original === original
         )
           return cache.lines;
-        const lines = source.map((line) =>
-          tintLine(line, width, background, original),
+        // A custom message starts with its own separator line, which is not part of its panel.
+        const lines = source.map((line, index) =>
+          tintLine(
+            line,
+            width,
+            custom && index === 0 ? palette.background : background,
+            original,
+          ),
         );
         cache = { source, width, background, original, lines };
         return lines;
@@ -196,6 +206,9 @@ export function foldUpdates(
         const senders = [
           ...new Set(state.turns.flatMap((turn) => turn.update.senders)),
         ];
+        const sources = [
+          ...new Set(state.turns.flatMap((turn) => turn.update.sources)),
+        ];
         const count = state.turns.reduce(
           (sum, turn) => sum + turn.update.count,
           0,
@@ -205,7 +218,7 @@ export function foldUpdates(
             theme.fg(
               "muted",
               truncateToWidth(
-                `${open ? "▾" : "▸"} Hcom${working ? " …" : ""} · ${senders.join(", ")} · ${count} message${count === 1 ? "" : "s"}`,
+                `${open ? "▾" : "▸"} ${sources.join(" + ")}${working ? " …" : ""} · ${senders.join(", ")} · ${count} message${count === 1 ? "" : "s"}`,
                 width,
                 "…",
                 true,
@@ -232,7 +245,7 @@ export function foldUpdates(
     return row;
   }
 
-  function isOpen(prompt: UserMessageComponent): boolean {
+  function isOpen(prompt: Component): boolean {
     return overrides.get(prompt) ?? showAll;
   }
 
@@ -245,6 +258,7 @@ export function foldUpdates(
         ? backgroundAnsi(promptBackground, theme.getColorMode())
         : theme.getBgAnsi("userMessageBg"),
       user: theme.getBgAnsi("userMessageBg"),
+      custom: theme.getBgAnsi("customMessageBg"),
     };
     const components: Component[] = [];
     const turns: UpdateTurn[] = [];
@@ -257,26 +271,19 @@ export function foldUpdates(
     let pending:
       | {
           start: number;
-          prompt: UserMessageComponent;
+          prompt: Component;
           update: PeerUpdate;
           prompts: string[];
         }
       | undefined;
     for (const child of chat.children) {
-      const prompt =
-        child instanceof UserMessageComponent
-          ? (child as unknown as { text: string }).text
-          : undefined;
-      const hcom =
-        prompt !== undefined &&
-        isHcomPrompt(prompt) &&
-        !isBigbossPrompt(prompt);
+      const message = incoming(child);
+      const hcom = message?.peer ?? false;
       if (
         child instanceof UserMessageComponent ||
         child instanceof SkillInvocationMessageComponent ||
         child instanceof CustomMessageComponent
       ) {
-        const update = prompt === undefined ? undefined : peerUpdate(prompt);
         if (boundary) turnRows = [];
         abortedTurn = undefined;
         if (hcom && boundary && previousHcomTurn) {
@@ -289,20 +296,19 @@ export function foldUpdates(
           }
         }
         hcomTurn = hcom && (boundary || hcomTurn);
-        if (
-          boundary &&
-          update &&
-          prompt !== undefined &&
-          child instanceof UserMessageComponent
-        ) {
+        if (boundary && message?.update) {
           pending = {
             start: components.length,
             prompt: child,
-            update,
-            prompts: [prompt],
+            update: message.update,
+            prompts: [message.key],
           };
-        } else if (pending && update && prompt !== undefined) {
-          pending.prompts.push(prompt);
+        } else if (pending && message?.update) {
+          const { update } = message;
+          pending.prompts.push(message.key);
+          pending.update.sources = [
+            ...new Set([...pending.update.sources, ...update.sources]),
+          ];
           pending.update.senders = [
             ...new Set([...pending.update.senders, ...update.senders]),
           ];
@@ -551,14 +557,17 @@ export default function (pi: ExtensionAPI) {
     );
   });
   pi.on("before_agent_start", (event, ctx) => {
-    activePrompt =
-      ctx.hasUI && event.messageType === "user" && peerUpdate(event.prompt)
-        ? event.prompt
-        : undefined;
+    const message =
+      event.messageType === "user"
+        ? incomingPrompt(event.prompt)
+        : incomingCustom(event.message);
+    activePrompt = ctx.hasUI && message?.update ? message.key : undefined;
     folds?.setWorkingPrompt(activePrompt);
     if (activePrompt !== undefined) {
       event.systemPromptOptions?.promptGuidelines.push(
-        "Turns that an Hcom peer starts, including requests, are collapsed in Pi's transcript, so the user does not see your reply. Process the message and update the supervisor board when relevant. Keep the final reply brief and avoid repeating the peer's message. Use the questionnaire for a decision that requires the user. Collapsed turns do not ring the auto bell. Use the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent when the user needs to act.",
+        event.messageType === "custom"
+          ? "A turn that a background result starts is collapsed in Pi's transcript, so the user does not see your reply. Read the result and continue the work. If the user waits for this result, or must know or decide something, address the user: call the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent. Use the questionnaire for a decision. Otherwise keep the final reply brief."
+          : "Turns that an Hcom peer starts, including requests, are collapsed in Pi's transcript, so the user does not see your reply. Process the message and update the supervisor board when relevant. Keep the final reply brief and avoid repeating the peer's message. Use the questionnaire for a decision that requires the user. Collapsed turns do not ring the auto bell. Use the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent when the user needs to act.",
       );
     }
   });

@@ -1,6 +1,20 @@
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import type { BeforeAgentStartCustomEvent } from "@earendil-works/pi-coding-agent";
+import { type Component, stripTerminalSequences } from "@earendil-works/pi-tui";
 
-export type PeerUpdate = { senders: string[]; count: number };
+type CustomMessage = BeforeAgentStartCustomEvent["message"];
+
+/** What the row of a folded turn shows. */
+export type PeerUpdate = {
+  /** Kinds of sender, such as Hcom. */
+  sources: string[];
+  senders: string[];
+  count: number;
+};
+
+export type PeerTurnDetails = { peerTurn: PeerUpdate };
+
+/** Extensions do not share module state, so the rendered component carries its message. */
+export type PeerTurnComponent = Component & { peerMessage: CustomMessage };
 
 export function isHcomPrompt(text: string): boolean {
   return text.startsWith("<hcom>") && text.endsWith("</hcom>");
@@ -38,9 +52,43 @@ export function peerUpdate(text: string): PeerUpdate | undefined {
     return undefined;
   const { messages } = envelope;
   return {
+    sources: ["Hcom"],
     senders: [
       ...new Set(messages.map((message) => stripTerminalSequences(message[2]))),
     ],
     count: messages.length,
+  };
+}
+
+/** A message that starts or joins an agent's turn. */
+export type Incoming = {
+  /** Identifies the message in the transcript and in before_agent_start. */
+  key: string;
+  /** Another agent sent it, not the user. */
+  peer: boolean;
+  update?: PeerUpdate;
+};
+
+export function incomingPrompt(text: string): Incoming {
+  return {
+    key: text,
+    peer: isHcomPrompt(text) && !isBigbossPrompt(text),
+    update: peerUpdate(text),
+  };
+}
+
+/**
+ * Reads a custom message whose details describe a peer turn. Any extension can fold the turn that its
+ * message starts: put a PeerTurnDetails in the details, and return a PeerTurnComponent from the renderer.
+ */
+export function incomingCustom(message: CustomMessage): Incoming | undefined {
+  const turn = (message.details as Partial<PeerTurnDetails> | undefined)
+    ?.peerTurn;
+  if (!turn) return undefined;
+  return {
+    // Two messages can have the same text, so the time tells them apart.
+    key: `${message.customType}:${message.timestamp}`,
+    peer: true,
+    update: { ...turn, senders: turn.senders.map(stripTerminalSequences) },
   };
 }

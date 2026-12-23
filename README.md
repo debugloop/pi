@@ -381,6 +381,8 @@ A message from bigboss is a prompt from the user. Its turn stays visible in both
 Hcom turns and separators use a dark violet derived from the terminal palette. The incoming message retains the normal user message panel with a slightly lighter violet background.
 User-steered turns that include a normal prompt stay visible. So do turns that end in an error or at the length limit. Aborted and incomplete turns fold like other Hcom turns.
 A turn in which the agent calls `questionnaire`, `present`, or `bell` with `show` or `ring` addresses the user. It is no longer an Hcom turn: it stays visible in both modes and has the normal background. Only the incoming peer message keeps its violet panel.
+The turn that a finished native subagent starts folds in the same way, with the row label **Subagent**. The row names the children, and the status of a child that did not complete.
+Other extensions can fold the turns that their messages start: see `PeerTurnDetails` in `extensions/hcom-turns/envelope.ts`.
 Collapsed turns skip the automatic bell. Agents can use `bell` with action `show` to reveal a turn quietly, or `ring` to reveal it and mark the window urgent.
 The full conversation remains in the session, and agents process messages as usual.
 
