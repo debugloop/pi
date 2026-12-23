@@ -119,10 +119,10 @@ when its agent exits. A Kitty the user opened keeps its shell.
   the tag. After a retag, remove the old row and add the new name. Clear the board when no agent runs.
 - Hand over work as `--intent inform` with a brief path. hcom shows the agent's state, so expect no start
   acknowledgement.
-- Pass on the user's instructions to the agents they apply to, and say that they come from the user.
-- An agent with a window asks the user its own questions there. Do not repeat them to the user. If such
-  an agent sends you a question for the user, tell it to ask in its own window. Answer a question
-  yourself when the user's instructions already settle it.
+- Relay the user's instructions to the agents they apply to. Relay the user's approvals only to headless
+  agents.
+- An agent with a window asks the user there. Do not repeat its question. If it sends you one that the
+  user's instructions do not settle, tell it to ask in its window.
 - Do not close an agent while its question to the user is open.
 - Before you restart or message an agent for a test, check `scripts/user-touched.sh` and ask the user:
   the user may be typing in its window.
