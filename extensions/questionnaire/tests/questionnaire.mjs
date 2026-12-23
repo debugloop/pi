@@ -548,7 +548,7 @@ test("questionnaire rings the bell even with the end-of-turn bell off", async t 
     else process.env.PI_BELL = previous;
   });
   await definition.execute("test", { action: "auto_off" }, undefined, undefined, { hasUI: true });
-  handlers.get("agent_end")({}, { hasUI: true });
+  handlers.get("agent_settled")({}, { hasUI: true });
   assert.equal(process.stdout.write.mock.callCount(), 0);
   handlers.get("tool_call")({ toolName: "questionnaire", input: { questions: [question] } }, { hasUI: true });
   assert.equal(process.stdout.write.mock.callCount(), 1);

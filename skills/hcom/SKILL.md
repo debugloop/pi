@@ -158,6 +158,10 @@ Mark the change in the name: `#<number> feedback · <task>`.
 The hcom bootstrap covers sending, intents, delivery and waiting. This section adds only what it
 leaves unclear.
 
+Pi collapses routine peer update turns and skips their automatic bell. Keep replies brief and avoid
+repeating the incoming update. Use `bell` with action `show` to leave an important turn visible quietly,
+or action `ring` to reveal the turn and mark its window urgent when Daniel needs to act.
+
 Use `--intent ack --reply-to <message-id>` only to answer a request. hcom refuses an ack to an
 inform, so answer an inform, or send an update, with `--intent inform`.
 A send to a stopped peer fails with `No active agent`. Do not retry it: send the result to the user or to

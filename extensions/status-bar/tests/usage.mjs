@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import extension from "../index.ts";
+import extension, { sessionStats } from "../index.ts";
+import { HCOM_VISIBILITY_STATUS } from "../../hcom-turns/index.ts";
 
 const settings = JSON.parse(readFileSync(new URL("../../../settings.json", import.meta.url), "utf8"));
 
 function harness(provider, branch = []) {
   const handlers = new Map();
   let footer;
+  const statuses = new Map();
   const model = { provider, id: settings.defaultModel, contextWindow: 500000 };
   const ctx = {
     hasUI: true,
@@ -17,7 +19,7 @@ function harness(provider, branch = []) {
         footer = factory(
           { requestRender() {} },
           { fg: (_, text) => text },
-          { onBranchChange: () => () => {}, getExtensionStatuses: () => new Map() },
+          { onBranchChange: () => () => {}, getExtensionStatuses: () => statuses },
         );
       },
     },
@@ -44,8 +46,27 @@ function harness(provider, branch = []) {
     for (const handler of handlers.get(name) ?? []) handler(event, ctx);
   };
   emit("session_start");
-  return { ctx, emit, render: () => footer.render(150).join("\n") };
+  return { ctx, emit, statuses, render: (width = 150) => footer.render(width).join("\n") };
 }
+
+test("Hcom visibility notices reuse the first status-bar row", () => {
+  const h = harness(settings.defaultProvider);
+  const initial = h.render();
+  assert.equal(initial.split("\n").length, 2);
+  h.statuses.set(HCOM_VISIBILITY_STATUS, "Hcom: Show none");
+  const withNotice = h.render();
+  assert.equal(withNotice.split("\n").length, 2);
+  assert.match(withNotice.split("\n")[0], /Hcom: Show none/);
+  assert.match(h.render(18).split("\n")[0], /Hcom: Show none/);
+  h.statuses.set("other", "Other status");
+  assert.equal(h.render().split("\n").length, 3);
+  assert.equal(h.render().split("\n")[2], "Other status");
+  h.statuses.delete(HCOM_VISIBILITY_STATUS);
+  assert.doesNotMatch(h.render(), /Hcom: Show none/);
+  assert.equal(h.render().split("\n").length, 3);
+  h.statuses.delete("other");
+  assert.equal(h.render(), initial);
+});
 
 function reportLimits(h) {
   h.emit("provider_stream_event", {
@@ -114,4 +135,15 @@ test("Claude restores both windows, updates on replies and keeps Codex usage sep
   assert.match(h.render(), /45%\/36%/);
   branch.length = 0;
   assert.doesNotMatch(h.render(), /45%\/36%/);
+});
+
+
+test("bigboss Hcom messages count as user turns", () => {
+  const entries = [
+    "typed prompt",
+    "<hcom>[inform #41] peer -> lead: update</hcom>",
+    "<hcom>[new message #42] bigboss -> lead: instruction</hcom>",
+    "<hcom>[2 new messages] | [inform #43] peer -> lead: update | [request #44] bigboss -> lead: instruction</hcom>",
+  ].map(text => ({ type: "message", message: { role: "user", content: [{ type: "text", text }] } }));
+  assert.equal(sessionStats(entries).typed, 3);
 });

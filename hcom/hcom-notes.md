@@ -3,3 +3,4 @@
 - A message starts a turn for an idle agent. Message an agent only with new work or an answer it waits for.
 - A tag names an agent's supervisor: mide-nara is nara, supervised by mide. @nara still reaches it. @mide- reaches every agent with the tag mide, one level only.
 - Use --intent ack only to answer a request, with --reply-to and that request's number. Answer an inform, or a message with no number, with --intent inform.
+- Pi usually collapses routine Hcom update turns and skips their automatic bell. Keep routine replies brief. Use the bell tool with action show to keep an important turn visible quietly, or ring to reveal it and mark the window urgent when Daniel needs to act.

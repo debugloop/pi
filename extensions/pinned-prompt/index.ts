@@ -1,4 +1,5 @@
 import { SkillInvocationMessageComponent, UserMessageComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { isBigbossPrompt } from "../hcom-turns/envelope.ts";
 import { isViewportTUI, ScrollView, stripTerminalSequences, truncateToWidth, VStack, type Component } from "@earendil-works/pi-tui";
 
 // Pi's document and chat containers cache the actual wrapped rows of each child.
@@ -39,7 +40,7 @@ function previousPrompt(document: ChildLines, top: number, shift: number): strin
     let text: string;
     if (child instanceof UserMessageComponent) {
       text = (child as unknown as { text: string }).text;
-      if (!text || text.trimStart().startsWith("<hcom>")) continue;
+      if (!text || (text.trimStart().startsWith("<hcom>") && !isBigbossPrompt(text.trim()))) continue;
       // Pi renders a skill invocation, a spacer and its user text separately.
       const skill = chat.children[i - 2];
       if (skill instanceof SkillInvocationMessageComponent) {

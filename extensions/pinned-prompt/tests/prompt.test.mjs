@@ -127,3 +127,13 @@ test("following output does not flicker when pinning would move a box into row t
   tui.requestRender();
   assert.equal(screen()[0], "› latest");
 });
+
+
+test("pin a bigboss Hcom message just like a typed user prompt", () => {
+  const { chat, tui, terminal, screen } = harness();
+  terminal.columns = 80;
+  chat.addChild(new UserMessageComponent("<hcom>[new message #42] bigboss -> lead: user instruction</hcom>"));
+  chat.addChild(new Spacer(15));
+  tui.requestRender();
+  assert.match(screen()[0], /^› .*bigboss -> lead: user instruction/);
+});
