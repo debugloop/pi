@@ -161,7 +161,8 @@ test("Explore children omit skills and personal instructions, general-purpose ch
 test("Explore children write only below /tmp, also through symlinks", async () => {
   const h = await harness();
   const scratch = await mkdtemp("/tmp/local-subagents-scratch-");
-  const outside = await mkdtemp(path.join(here, "outside-"));
+  // The Nix build cannot write to the source, and its temporary directory is not below /tmp.
+  const outside = await mkdtemp(path.join(tmpdir().startsWith("/tmp") ? here : tmpdir(), "outside-"));
   for (const directory of [scratch, outside]) cleanups.push(() => rm(directory, { recursive: true, force: true }));
   await symlink(outside, path.join(scratch, "link"));
   await symlink(path.join(outside, "dangling.txt"), path.join(scratch, "dangling.txt"));
