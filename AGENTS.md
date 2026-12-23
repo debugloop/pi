@@ -36,6 +36,10 @@ Use `ce-code-review` for one-off reviews. If the user asks for a report only, do
 
 In chat, link each pull request and add its owner's hcom focus link: `[#42](https://github.com/example/project/pull/42) [[hula](hcom-focus://hula)]`. Use your own name for your PRs. Find other owners in the conversation, memory, or `hcom list -v`. Use `[none]` when no agent owns it. Omit the focus link in GitHub, Linear, Slack, and commits.
 
+## Waiting
+
+Stay responsive: never block a turn on a wait. Use `background_job`, then end the turn or continue other work. If it cannot do the wait, tell the user what it lacks.
+
 ## Diffs
 
 Show requested diffs inline, including in an approval question. For long diffs, show key hunks and name what you left out. Do not give the user a diff file. Offer the `diff` skill for interactive viewing.
