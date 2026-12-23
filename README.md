@@ -114,8 +114,8 @@ the repository's own `AGENTS.md`. Put any other rule or file path that it needs 
 Set `thinking` on `Agent` or `resume_subagent` to choose the thinking level for one run.
 The default is the parent's current level. The call fails if the child model does not support the level.
 
-The overview shows descriptions and status icons without IDs. Token counts,
-estimated costs, and decimal-second durations use a middle-dot separator.
+The overview is a `pin-table` table, like the supervisor board. Its columns are the
+description, state, duration, tokens, estimated cost, and the tool that runs now.
 It shows active children and up to three finished rows. The next user prompt
 clears finished rows without deleting their results.
 
@@ -304,10 +304,12 @@ The supervisor sets the judgement. The extension keeps the facts current.
   The supervisor can add an agent that it took over by naming it.
   An agent that exits drops off the board.
 - `board_update` changes rows by agent: the item, a note, and the agent's PR or
-  output links. It can also set a title and a footer. `remove` hides an agent
+  output links. It can also set a footer. `remove` hides an agent
   until hcom launches it again. The result shows the board as text, so the
   supervisor sees what the user sees. The board is saved in the session and
   comes back after `/reload`.
+- The heading is always **Supervised agents**. Native Pi subagents show directly
+  below, under **Subagents**. Each section shows only when it has rows.
 - `board_ping` sends one hcom request for a status update to every agent on the
   board.
 

@@ -6,6 +6,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, test } from "node:test";
 import { SessionManager, initTheme } from "@earendil-works/pi-coding-agent";
 import { compositeTuiLine, visibleWidth } from "@earendil-works/pi-tui";
+import { renderTable } from "../../pin-table/index.ts";
 import extension from "../index.ts";
 import { model } from "./provider.ts";
 
@@ -53,7 +54,7 @@ async function harness(extraExtensions = []) {
       getEditorText: () => state.editorText ?? "", notify: text => { throw new Error(text); },
       custom: factory => new Promise(resolve => {
         const done = () => { state.view?.dispose(); state.view = undefined; resolve(); };
-        state.view = factory(state.tui, { fg: (_color, text) => text }, state.keybindings, done);
+        state.view = factory(state.tui, { fg: (_color, text) => text, bold: text => text }, state.keybindings, done);
       }),
     } };
   const api = {
@@ -62,6 +63,13 @@ async function harness(extraExtensions = []) {
     getSettings: () => settings, getThinkingLevel: () => "off",
     appendEntry: (customType, data) => entries.push({ type: "custom", customType, data }),
     sendMessage: message => notifications.push(message),
+    events: { emit: (channel, { key, table }) => {
+      assert.equal(channel, "pin-table:show");
+      context.ui.setWidget(key, table && ((tui, theme) => {
+        widgets.get("subagents-input")(tui, theme);
+        return { render: width => renderTable(table, width, theme, text => text) };
+      }));
+    } },
   };
   sessionManager.getBranch = () => entries;
   extension(api);
@@ -297,7 +305,7 @@ test("an open viewer refreshes after its completed child is resumed", async () =
   const first = await h.start("initial", { run_in_background: false });
   h.state.tui = { terminal: { rows: 40, columns: 120 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
-  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(120);
+  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120);
   h.state.key("\u001b[B"); h.state.key("\r");
   const viewer = h.state.view;
   assert.match(viewer.render(120).join("\n"), /Result: initial/);
@@ -330,7 +338,7 @@ test("resuming and viewing a saved child uses the selected root branch's child h
   otherBranch.appendMessage({ role: "user", content: "branch B changed separately", timestamp: Date.now() });
   h.state.tui = { terminal: { rows: 40, columns: 120 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
-  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(120);
+  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120);
   h.state.key("\u001b[B"); h.state.key("\r");
   const frame = h.state.view.render(120).join("\n");
   assert.match(frame, /branch A/);
@@ -474,28 +482,26 @@ test("SDK children load native codemode and tool search when the profile enables
   assert.ok(h.state.toolsets[0].includes("tool_search"));
 });
 
-test("overview uses human labels, status icons, and the previous compact formats", async () => {
+test("overview shows label, state, time, tokens and cost in columns", async () => {
   const h = await harness();
   const cases = [
-    { tokens: 980, cost: 0, expected: "980 token" },
-    { tokens: 1000, cost: 0.00001, expected: "1.0k token · <$0.0001" },
-    { tokens: 33800, cost: 0.0042, expected: "33.8k token · ~$0.0042" },
-    { tokens: 1000000, cost: 0.1, expected: "1.0M token · ~$0.10" },
-    { tokens: 1000000, cost: 1.234, expected: "1.0M token · ~$1.23" },
+    { tokens: 980, cost: 0, expected: ["980"] },
+    { tokens: 1000, cost: 0.00001, expected: ["1.0k", "<$0.0001"] },
+    { tokens: 33800, cost: 0.0042, expected: ["33.8k", "~$0.0042"] },
+    { tokens: 1000000, cost: 0.1, expected: ["1.0M", "~$0.10"] },
+    { tokens: 1000000, cost: 1.234, expected: ["1.0M", "~$1.23"] },
   ];
   for (const sample of cases) {
     h.state.usage = { input: sample.tokens, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: sample.tokens,
       cost: { input: sample.cost, output: 0, cacheRead: 0, cacheWrite: 0, total: sample.cost } };
     const { id } = await h.start("format", { run_in_background: false, description: "Format fixture" });
-    const rows = h.widgets.get("subagents")(null, { fg: (_color, text) => text }).render(200);
+    const rows = h.widgets.get("subagents")(null, { fg: (_color, text) => text, bold: text => text }).render(200);
     const line = rows.at(-1);
-    assert.equal(rows[0], "○ Agents");
-    assert.ok(line.startsWith("✓ Format fixture · "), line);
-    assert.ok(line.includes(sample.expected), line);
-    assert.match(line, / · \d+\.\ds$/);
+    assert.deepEqual(rows.slice(0, 2), ["─".repeat(200), "Subagents"]);
+    const [label, state, time, ...usage] = line.trim().split(/ {2,}/);
+    assert.deepEqual([label, state, ...usage], ["Format fixture", "done", ...sample.expected]);
+    assert.match(time, /^\d+\.\ds$/);
     assert.ok(!line.includes(id), line);
-    assert.doesNotMatch(line, /[\[\]|,]/);
-    if (sample.cost === 0) assert.ok(!line.includes("$"));
   }
 });
 
@@ -508,9 +514,9 @@ test("a user prompt clears finished rows, not running rows or saved results", as
   const running = await h.start("hold:visible", { description: "Running fixture" });
   await ready;
   await h.emit("input", { source: "interactive", text: "next user prompt" });
-  const rows = h.widgets.get("subagents")(null, { fg: (_color, text) => text }).render(200);
-  assert.equal(rows[0], "▶ Agents");
-  assert.ok(rows.some(line => line.startsWith("▶ Running fixture · ")));
+  const rows = h.widgets.get("subagents")(null, { fg: (_color, text) => text, bold: text => text }).render(200);
+  assert.equal(rows[1], "Subagents");
+  assert.ok(rows.some(line => /^Running fixture +working /.test(line)));
   assert.ok(rows.every(line => !line.includes("Finished fixture")));
   assert.equal((await h.finish(finished.id)).details.status, "completed");
   h.state.held.get("hold:visible")();
@@ -536,7 +542,7 @@ test("Down selects a child, Enter opens its read-only transcript, and Escape ret
   await writeFile(file, legacy);
   h.state.tui = { terminal: { rows: 8, columns: 120 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
-  const renderOverview = () => h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(120);
+  const renderOverview = () => h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120);
   renderOverview();
   h.state.editorText = "typing";
   assert.equal(h.state.key("\u001b[B"), undefined);
@@ -549,7 +555,7 @@ test("Down selects a child, Enter opens its read-only transcript, and Escape ret
   assert.equal(h.state.key("\u001b[B"), undefined);
   await h.emit("ui_prompt_end");
   assert.deepEqual(h.state.key("\u001b[B"), { consume: true });
-  assert.ok(renderOverview().some(line => line.startsWith("› ✓")));
+  assert.ok(renderOverview().some(line => /^› .* done /.test(line)));
   assert.deepEqual(h.state.key("\r"), { consume: true });
   assert.ok(h.state.view);
   const callsBefore = h.state.requests.length;
@@ -604,7 +610,7 @@ test("viewer tool and thinking toggles honor configured bindings without changin
   const calls = h.state.requests.length;
   h.state.tui = { terminal: { rows: 160, columns: 120 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
-  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(120);
+  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120);
   h.state.key("\u001b[B"); h.state.key("\r");
   const view = h.state.view;
   const render = () => view.render(120).join("\n");
@@ -650,7 +656,7 @@ test("viewer x confirms cancellation of only the displayed child and keeps its t
   h.state.tui = { terminal: { rows: 40, columns: 120 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
   const open = () => {
-    h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(120);
+    h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(120);
     h.state.key("\u001b[B"); h.state.key("\r");
     return h.state.view;
   };
@@ -691,7 +697,7 @@ test("short transcripts cover the root transcript without borders, including aft
   await h.start("short", { run_in_background: false });
   h.state.tui = { terminal: { rows: 40, columns: 80 }, requestRender() {}, hasOverlay: () => false,
     focusedComponent: { getText() {}, setText() {} } };
-  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text }).render(80);
+  h.widgets.get("subagents")(h.state.tui, { fg: (_color, text) => text, bold: text => text }).render(80);
   h.state.key("\u001b[B"); h.state.key("\r");
   for (const [width, rows] of [[80, 40], [24, 12], [100, 60]]) {
     Object.assign(h.state.tui.terminal, { rows, columns: width });
@@ -712,7 +718,7 @@ test("unknown IDs fail clearly and overview fits narrow terminals", async () => 
   const h = await harness();
   assert.equal((await h.finish("missing")).isError, true);
   await h.start("overview", { run_in_background: false });
-  const widget = h.widgets.get("subagents")(null, { fg: (_color, text) => text });
+  const widget = h.widgets.get("subagents")(null, { fg: (_color, text) => text, bold: text => text });
   for (const line of widget.render(24)) assert.ok(visibleWidth(line) <= 24, line);
 });
 

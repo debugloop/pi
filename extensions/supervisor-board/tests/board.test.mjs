@@ -43,6 +43,7 @@ test("a v1 board restores as one row per agent, with its PRs merged", () => {
 	});
 	assert.deepEqual(board.rows, [{ agent: "suki", item: "A", note: undefined, noteAt: undefined, prs: [PR(1), PR(2)] }]);
 	assert.equal(board.seenMessageId, 9);
+	assert.ok(!("title" in board), "a title saved by an older version is dropped");
 	assert.deepEqual(board.hidden, {});
 });
 
@@ -119,12 +120,12 @@ test("rows: launched agents appear by themselves, exited agents drop off, remove
 });
 
 test("board text shows the supervisor what the user sees", () => {
-	const board = { ...applyPatches(emptyBoard(), [{ agent: "rose", item: "Schema", prs: [PR(1)] }, { agent: "logo" }], NOW), title: "Wave 2", footer: "Later: TCP" };
+	const board = { ...applyPatches(emptyBoard(), [{ agent: "rose", item: "Schema", prs: [PR(1)] }, { agent: "logo" }], NOW), footer: "Later: TCP" };
 	const hcom = facts({ rose: agent({ status: "blocked", since: NOW - 2 * MIN }), logo: agent({ headless: true }) });
 	assert.equal(
 		boardText(board, hcom, new Map(), NOW),
 		[
-			'Supervisor board "Wave 2": 2 rows.',
+			"Supervisor board: 2 rows.",
 			"- rose | window | needs you 2m | Schema | #1",
 			"- logo | headless | idle",
 			"Needs the user: rose.",
@@ -233,19 +234,19 @@ function host() {
 test("board_update returns the board, saves it, and a new session restores it", async () => {
 	const { tools, handlers, entries, widgets, ctx } = host();
 	assert.equal(tools.get("board_update").executionMode, "sequential");
-	const result = await tools.get("board_update").execute("1", { title: "Wave 2", rows: [{ agent: "rose", item: "Mappers", prs: [PR(1)] }] }, undefined, undefined, ctx);
+	const result = await tools.get("board_update").execute("1", { rows: [{ agent: "rose", item: "Mappers", prs: [PR(1)] }] }, undefined, undefined, ctx);
 	assert.match(
 		result.content[0].text,
-		/^Supervisor board "Wave 2": 2 rows\.\n- rose \| headless \| in review \S+ \| Mappers \| #1\n- logo \| window \| needs you \S+\nNeeds the user: logo\.$/,
+		/^Supervisor board: 2 rows\.\n- rose \| headless \| in review \S+ \| Mappers \| #1\n- logo \| window \| needs you \S+\nNeeds the user: logo\.$/,
 	);
 	assert.equal(entries.at(-1).data.seenMessageId, 25);
 	widgets.clear();
 	handlers.get("session_start")({}, ctx);
 	handlers.get("session_shutdown")();
-	assert.ok(widgets.get("supervisor-board"), "restored after reload");
+	assert.equal(widgets.get("supervisor-board").title, "Supervised agents", "restored after reload, with the fixed heading");
 	const removed = await tools.get("board_update").execute("2", { rows: [{ agent: "rose", remove: true }, { agent: "logo", remove: true }] }, undefined, undefined, ctx);
 	assert.equal(removed.content[0].text, "Supervisor board: no rows.");
-	assert.equal(widgets.get("supervisor-board"), undefined, "a saved title alone does not keep the board visible");
+	assert.equal(widgets.get("supervisor-board"), undefined, "an empty board is not shown");
 	await tools.get("board_update").execute("3", { clear: true }, undefined, undefined, ctx);
 	assert.equal(widgets.get("supervisor-board"), undefined);
 });

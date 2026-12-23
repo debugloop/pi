@@ -8,7 +8,8 @@ import {
   truncateHead, type AgentSession, type ExtensionAPI, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
-import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
+import { isKeyRelease, matchesKey, type TUI } from "@earendil-works/pi-tui";
+import { SHOW_EVENT, type Row, type Table, type Tone } from "../pin-table/index.ts";
 import { openTranscript } from "./transcript.ts";
 import { Type } from "typebox";
 
@@ -32,12 +33,17 @@ type Job = Record & {
 };
 const recordType = "local-subagent";
 const self = realpathSync(fileURLToPath(import.meta.url));
-const statusIcons = { running: ["accent", "▶"], completed: ["success", "✓"], error: ["error", "✗"], cancelled: ["dim", "■"] } as const;
+const states: { [status in Status]: { label: string; tone: Tone } } = {
+  running: { label: "working", tone: "success" },
+  completed: { label: "done", tone: "muted" },
+  error: { label: "failed", tone: "error" },
+  cancelled: { label: "cancelled", tone: "muted" },
+};
 
 function formatTokens(count: number): string {
-  if (count >= 1e6) return `${(count / 1e6).toFixed(1)}M token`;
-  if (count >= 1e3) return `${(count / 1e3).toFixed(1)}k token`;
-  return `${count} token`;
+  if (count >= 1e6) return `${(count / 1e6).toFixed(1)}M`;
+  if (count >= 1e3) return `${(count / 1e3).toFixed(1)}k`;
+  return String(count);
 }
 
 function formatCost(cost: number): string {
@@ -120,29 +126,34 @@ export default function (pi: ExtensionAPI) {
     return { id, description, status, model, text, startedAt, completedAt, sessionFile, tokens, cost, subagentType, sessionLeafId, thinking };
   }
 
+  function show(table?: Table) {
+    pi.events.emit(SHOW_EVENT, { key: "subagents", table });
+  }
+
+  function toRow(job: Job): Row {
+    const { label, tone } = states[job.status];
+    const marker = selected ? (selected === job.id ? "› " : "  ") : "";
+    const duration = `${(((job.completedAt ?? Date.now()) - job.startedAt) / 1000).toFixed(1)}s`;
+    return {
+      cells: [marker + job.description, label, duration, job.tokens ? formatTokens(job.tokens) : "", formatCost(job.cost), job.activity ?? ""],
+      tones: ["normal", tone, "muted", "muted", "muted", "muted"],
+    };
+  }
+
   function overview() {
     if (!context?.hasUI) return;
-    const active = [...jobs.values()].filter(job => job.status === "running");
-    const finished = [...jobs.values()].filter(job => job.status !== "running" && !job.hidden).slice(-3);
-    if (!active.length && timer) { clearInterval(timer); timer = undefined; }
-    if (!active.length && !finished.length) { context.ui.setWidget("subagents", undefined); return; }
-    context.ui.setWidget("subagents", (tui, theme) => {
-      widgetTui = tui;
-      return {
-        render(width: number) {
-          const heading = theme.fg(active.length ? "accent" : "dim", `${active.length ? statusIcons.running[1] : "○"} Agents`) + (selected ? theme.fg("dim", " · ↑/↓ select · Enter transcript · Esc back") : "");
-          return [heading, ...[...active, ...finished].map(job => {
-            const duration = `${(((job.completedAt ?? Date.now()) - job.startedAt) / 1000).toFixed(1)}s`;
-            const stats = [job.tokens ? formatTokens(job.tokens) : "", formatCost(job.cost), duration, job.activity].filter(Boolean).join(" · ");
-            const [color, icon] = statusIcons[job.status];
-            const marker = selected ? (selected === job.id ? "› " : "  ") : "";
-            return `${marker}${theme.fg(color, icon)} ${theme.fg(job.status === "running" ? "muted" : "dim", job.description)} ${theme.fg("dim", `· ${stats}`)}`;
-          })].map(line => truncateToWidth(line, width));
-        },
-        invalidate() {},
-      };
-    });
-    if (active.length && !timer) timer = setInterval(overview, 1000);
+    const rows = visibleJobs();
+    const active = rows.some(job => job.status === "running");
+    if (!active && timer) { clearInterval(timer); timer = undefined; }
+    show(rows.length ? {
+      title: "Subagents",
+      columns: ["Agent", "State", "Time", "Tokens", "Cost", "Tool"],
+      rows: rows.map(toRow),
+      right: ["Time", "Tokens", "Cost"],
+      flex: "Tool",
+      footer: selected && "↑/↓ select · Enter transcript · Esc back",
+    } : undefined);
+    if (active && !timer) timer = setInterval(overview, 1000);
   }
 
   function result(job: Job) {
@@ -293,7 +304,7 @@ export default function (pi: ExtensionAPI) {
     await Promise.allSettled([...jobs.values()].map(job => job.done));
     pendingNotices.clear();
     if (timer) { clearInterval(timer); timer = undefined; }
-    context?.ui.setWidget("subagents", undefined);
+    if (context?.hasUI) show();
   }
 
   function restore(ctx: ExtensionContext) {
@@ -303,6 +314,11 @@ export default function (pi: ExtensionAPI) {
     selected = undefined;
     prompts = 0;
     unsubscribeInput?.();
+    // An empty widget gives the input handler the TUI. pin-table draws the list.
+    if (ctx.hasUI) ctx.ui.setWidget("subagents-input", tui => {
+      widgetTui = tui;
+      return { render: () => [], invalidate() {} };
+    });
     if (ctx.hasUI) unsubscribeInput = ctx.ui.onTerminalInput(data => {
       if (isKeyRelease(data) || viewer || prompts || widgetTui?.hasOverlay() || ctx.ui.getEditorText().length) return;
       // Pi has no public focus getter. Match the incumbent's editor-only focus check.

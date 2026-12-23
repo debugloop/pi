@@ -14,7 +14,6 @@ export interface BoardRow {
 }
 
 export interface Board {
-	title?: string;
 	footer?: string;
 	rows: BoardRow[];
 	/** Agents the supervisor removed, with the launch event id at that time. A new launch shows them again. */
@@ -48,7 +47,7 @@ export function emptyBoard(): Board {
 /** Reads a saved board, including the v1 shape with one row per key and a single `pr`. */
 export function restoreBoard(data: unknown): Board {
 	const saved = (data ?? {}) as Partial<Board> & { rows?: Array<BoardRow & { pr?: string }> };
-	const board: Board = { ...emptyBoard(), title: saved.title, footer: saved.footer, seenMessageId: saved.seenMessageId ?? 0 };
+	const board: Board = { ...emptyBoard(), footer: saved.footer, seenMessageId: saved.seenMessageId ?? 0 };
 	board.hidden = { ...(saved.hidden ?? {}) };
 	for (const old of saved.rows ?? []) {
 		if (!old.agent) continue;
@@ -188,7 +187,7 @@ export function toTable(board: Board, hcom: HcomFacts | undefined, drafts: Map<s
 		],
 		tone: STATE_TONES[line.state],
 	}));
-	return { title: board.title, columns: COLUMNS, rows, footer: board.footer, flex: "Note" };
+	return { title: "Supervised agents", columns: COLUMNS, rows, footer: board.footer, flex: "Note" };
 }
 
 /** The board as plain text, so the supervisor sees what the user sees. */
@@ -209,7 +208,7 @@ export function boardText(board: Board, hcom: HcomFacts | undefined, drafts: Map
 	);
 	const attention = rows.filter((line) => line.state === "needs you").map((line) => line.label);
 	return [
-		`Supervisor board${board.title ? ` "${board.title}"` : ""}: ${rows.length} rows.`,
+		`Supervisor board: ${rows.length} rows.`,
 		...text.map((line) => `- ${line}`),
 		...(attention.length ? [`Needs the user: ${attention.join(", ")}.`] : []),
 		...(board.footer ? [`Footer: ${board.footer}`] : []),

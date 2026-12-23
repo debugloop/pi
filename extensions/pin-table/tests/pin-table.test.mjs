@@ -16,7 +16,9 @@ function host() {
 	const handlers = new Map();
 	const entries = [];
 	const widgets = new Map();
+	let emit;
 	pinTable({
+		events: { on: (_channel, handler) => (emit = handler) },
 		registerTool: (tool) => tools.set(tool.name, tool),
 		on: (name, handler) => handlers.set(name, handler),
 		appendEntry: (customType, data) => entries.push({ type: "custom", customType, data: structuredClone(data) }),
@@ -27,7 +29,7 @@ function host() {
 		sessionManager: { getEntries: () => entries },
 	};
 	const pin = (params) => tools.get("pin_table").execute("id", params, undefined, undefined, ctx);
-	return { pin, handlers, entries, widgets, ctx };
+	return { pin, handlers, entries, widgets, ctx, emit };
 }
 
 test("pin_table updates single rows, restores them in a new session, and removes the table", async () => {
@@ -44,6 +46,41 @@ test("pin_table updates single rows, restores them in a new session, and removes
 	assert.ok(widgets.get("pin-tables"), "restored after reload");
 	await pin({ key: "t" });
 	assert.equal(widgets.get("pin-tables"), undefined);
+});
+
+test("sections keep their order when they update, and place positions a pinned table", async () => {
+	const { pin, handlers, widgets, ctx, emit } = host();
+	handlers.get("session_start")({}, ctx);
+	const board = (key) => emit({ key, table: { title: `# ${key}`, columns: ["A"], rows: [] } });
+	const subagents = () => board("subagents");
+	const theme = { fg: (_, text) => text, bold: (text) => text };
+	const order = () => widgets.get("pin-tables")(null, theme).render(80).filter((line) => line.startsWith("#")).map((line) => line.slice(2));
+	subagents();
+	board("supervisor-board");
+	board("pr-board");
+	const boards = ["pr-board", "supervisor-board", "subagents"];
+	assert.deepEqual(order(), boards);
+	for (const update of [() => board("pr-board"), () => board("supervisor-board"), subagents]) {
+		update();
+		assert.deepEqual(order(), boards);
+	}
+	const cases = [
+		[undefined, 0],
+		["top", 0],
+		["above-agents", 1],
+		["bottom", 3],
+	];
+	for (const [place, index] of cases) {
+		// The key of a board must not decide the position of an agent's table.
+		await pin({ key: "pr-board", title: "# mine", columns: ["A"], place });
+		assert.deepEqual(order(), boards.toSpliced(index, 0, "mine"), `place ${place}`);
+	}
+	await pin({ key: "pr-board", upsert: [row("1", "x")] });
+	assert.equal(order().at(-1), "mine", "a row update keeps the place");
+	await pin({ key: "pr-board", upsert: [], place: "above-agents" });
+	assert.equal(order()[1], "mine", "an update can move the table");
+	emit({ key: "subagents" });
+	assert.ok(!order().includes("subagents"));
 });
 
 test("another extension shows and removes a table over the event bus, without a saved entry", () => {

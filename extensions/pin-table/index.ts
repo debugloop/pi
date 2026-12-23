@@ -31,7 +31,15 @@ export interface Table {
 	valueTones?: Record<string, string>;
 	flex?: string;
 	right?: string[];
+	place?: Place;
 }
+
+// Sections with a higher weight sit lower, closer to the prompt: PRs, then supervised agents, then subagents.
+// The two agent sections form one block, so no place puts a table between them.
+const BOARD_WEIGHTS: Record<string, number> = { "pr-board": 20, "supervisor-board": 40, subagents: 60 };
+const PLACES = ["top", "above-agents", "bottom"] as const;
+type Place = (typeof PLACES)[number];
+const PLACE_WEIGHTS: Record<Place, number> = { top: 10, "above-agents": 30, bottom: 70 };
 
 export type Theme = {
 	fg(color: string, text: string): string;
@@ -148,8 +156,8 @@ export function renderTable(table: Table, width: number, theme: Theme, border: (
 	return lines;
 }
 
-// Pi moves a replaced widget to the end. Render all tables in one widget so polling
-// either board cannot move it past the other one.
+// Pi moves a replaced widget to the end. Render all tables in one widget so an update
+// of one table cannot move it past another one.
 function tableWidget(tables: Table[]) {
 	return (_tui: unknown, theme: Theme) => ({
 		render: (width: number) => tables.flatMap((table) => renderTable(table, width, theme, (text) => theme.fg("thinkingHigh", text))),
@@ -177,15 +185,12 @@ export default function (pi: ExtensionAPI) {
 
 	function show(ctx: { hasUI: boolean; ui: any }) {
 		if (!ctx.hasUI) return;
-		const ordered = [...tables.values()];
-		for (const [key, table] of shown) {
-			if (key !== "pr-board" && key !== "supervisor-board") ordered.push(table);
-		}
-		for (const key of ["pr-board", "supervisor-board"]) {
-			const table = shown.get(key);
-			if (table) ordered.push(table);
-		}
-		ctx.ui.setWidget("pin-tables", ordered.length ? tableWidget(ordered) : undefined);
+		// Boards get their weight by key. An agent may pick any key for its own table, so only place counts there.
+		const ordered = [
+			...[...tables.values()].map((table) => ({ table, weight: PLACE_WEIGHTS[table.place ?? "top"] })),
+			...[...shown].map(([key, table]) => ({ table, weight: BOARD_WEIGHTS[key] ?? PLACE_WEIGHTS.top })),
+		].sort((a, b) => a.weight - b.weight);
+		ctx.ui.setWidget("pin-tables", ordered.length ? tableWidget(ordered.map(({ table }) => table)) : undefined);
 	}
 
 	pi.events?.on(SHOW_EVENT, (data) => {
@@ -237,6 +242,14 @@ export default function (pi: ExtensionAPI) {
 			right: Type.Optional(
 				Type.Array(Type.String(), { description: "Names of columns whose cells align to the right." }),
 			),
+			place: Type.Optional(
+				StringEnum(PLACES, {
+					description:
+						"Position among the boards. From top to prompt: PR board, supervised agents, subagents. " +
+						"The closer a table is to this session's own work, the lower it belongs. " +
+						"top (default): above the PR board. above-agents: between the PR board and the agents. bottom: next to the prompt.",
+				}),
+			),
 			valueTones: Type.Optional(
 				Type.Record(Type.String(), StringEnum(TONES), {
 					description: "Tone for every cell whose text equals the key, such as {\"red\": \"error\"}. Wins over the row tone.",
@@ -249,7 +262,7 @@ export default function (pi: ExtensionAPI) {
 				const old = tables.get(params.key);
 				if (!old) throw new Error(`No table ${params.key} to update: send columns and rows first.`);
 				let table = patchRows(old, params.upsert, params.remove);
-				for (const field of ["title", "footer", "flex", "right", "valueTones"] as const) {
+				for (const field of ["title", "footer", "flex", "right", "valueTones", "place"] as const) {
 					if (params[field] !== undefined) table = { ...table, [field]: params[field] || undefined };
 				}
 				tables.set(params.key, table);
@@ -274,6 +287,7 @@ export default function (pi: ExtensionAPI) {
 				valueTones: params.valueTones,
 				flex: params.flex,
 				right: params.right,
+				place: params.place,
 			};
 			tables.set(params.key, table);
 			pi.appendEntry(STATE_ENTRY, { key: params.key, table });

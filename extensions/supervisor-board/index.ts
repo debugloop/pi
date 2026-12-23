@@ -116,7 +116,6 @@ export default function (pi: ExtensionAPI) {
 					}),
 				),
 			),
-			title: Type.Optional(Type.String({ description: "One line above the board, such as the phase." })),
 			footer: Type.Optional(Type.String({ description: "One dim line below the rows, such as later work." })),
 			clear: Type.Optional(Type.Boolean({ description: "Remove the whole board and its rows." })),
 		}),
@@ -127,7 +126,6 @@ export default function (pi: ExtensionAPI) {
 			const knownPrs = new Set(board.rows.flatMap((row) => row.prs ?? []));
 			let next = params.clear ? emptyBoard() : applyPatches(board, params.rows ?? [], Date.now(), launchIds);
 			if (params.clear) next.hidden = Object.fromEntries(launchIds);
-			if (params.title !== undefined) next = { ...next, title: params.title || undefined };
 			if (params.footer !== undefined) next = { ...next, footer: params.footer || undefined };
 			for (const message of hcom?.senders.values() ?? []) next.seenMessageId = Math.max(next.seenMessageId, message.id);
 			board = next;
