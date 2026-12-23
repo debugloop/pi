@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -7,17 +7,24 @@ import {
   DefaultResourceLoader, getAgentDir, SessionManager, SettingsManager,
   truncateHead, type AgentSession, type ExtensionAPI, type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import { isKeyRelease, matchesKey, truncateToWidth, type TUI } from "@earendil-works/pi-tui";
 import { openTranscript } from "./transcript.ts";
 import { Type } from "typebox";
+
+type Thinking = ReturnType<ExtensionAPI["getThinkingLevel"]>;
+const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const satisfies readonly Thinking[];
+const thinkingParameter = Type.Optional(Type.Union(thinkingLevels.map(level => Type.Literal(level)), {
+  description: "Thinking level for this run. Defaults to the parent's current level. The child model must support it.",
+}));
 
 type Status = "running" | "completed" | "error" | "cancelled";
 type Record = {
   id: string; description: string; status: Status; model: string; text: string;
   startedAt: number; completedAt?: number; sessionFile?: string; tokens: number; cost: number;
-  subagentType?: "Explore" | "general-purpose"; sessionLeafId?: string;
+  subagentType?: "Explore" | "general-purpose"; sessionLeafId?: string; thinking?: Thinking;
 };
-type RunInput = { prompt: string; run_in_background?: boolean; max_turns?: number };
+type RunInput = { prompt: string; run_in_background?: boolean; max_turns?: number; thinking?: Thinking };
 type SelectedModel = NonNullable<ExtensionContext["model"]>;
 type Job = Record & {
   session?: AgentSession; done?: Promise<void>; cancel?: boolean; notify?: boolean; delivered?: boolean;
@@ -37,6 +44,44 @@ function formatCost(cost: number): string {
   if (!(cost > 0)) return "";
   if (cost < 0.0001) return "<$0.0001";
   return `~$${cost >= 1 ? cost.toFixed(2) : cost.toFixed(4).replace(/0{1,2}$/, "")}`;
+}
+
+// Read-only children need the repository's instructions, not skills or the user's own working rules.
+// Extensions can add skills and the shared AGENTS.md after the resource loader ran, so its options cannot
+// remove them. This must be the last before_agent_start handler.
+function trimReadOnlyPrompt(agentDir: string) {
+  return (pi: ExtensionAPI) => {
+    pi.on("before_agent_start", event => {
+      const personal = [agentDir, process.env.PI_SHARED_CONFIG_ROOT].flatMap(root => root ? [path.resolve(root)] : []);
+      const options = event.systemPromptOptions;
+      options.contextFiles = options.contextFiles.filter(file => !personal.includes(path.dirname(path.resolve(file.path))));
+      options.skills = [];
+    });
+  };
+}
+
+const scratchDir = "/tmp";
+
+// Returns the real target of a scratch file, or undefined when it is outside scratchDir. Symlinks are resolved
+// so that a link in scratchDir cannot lead out of it. A dangling link throws, which also rejects the path.
+function scratchTarget(file: string): string | undefined {
+  if (!path.isAbsolute(file)) return undefined;
+  let existing = path.resolve(file);
+  while (!lstatSync(existing, { throwIfNoEntry: false })) existing = path.dirname(existing);
+  try {
+    const target = path.join(realpathSync(existing), path.relative(existing, path.resolve(file)));
+    return target.startsWith(realpathSync(scratchDir) + path.sep) ? target : undefined;
+  } catch { return undefined; }
+}
+
+function limitWritesToScratch(pi: ExtensionAPI) {
+  pi.on("tool_call", event => {
+    if (event.toolName !== "write") return;
+    const input = event.input as { path: string };
+    const target = scratchTarget(input.path);
+    if (!target) return { block: true, reason: `Explore children can write only below ${scratchDir}. Use an absolute path there.` };
+    input.path = target;
+  });
 }
 
 export default function (pi: ExtensionAPI) {
@@ -71,8 +116,8 @@ export default function (pi: ExtensionAPI) {
   }
 
   function snapshot(job: Job): Record {
-    const { id, description, status, model, text, startedAt, completedAt, sessionFile, tokens, cost, subagentType, sessionLeafId } = job;
-    return { id, description, status, model, text, startedAt, completedAt, sessionFile, tokens, cost, subagentType, sessionLeafId };
+    const { id, description, status, model, text, startedAt, completedAt, sessionFile, tokens, cost, subagentType, sessionLeafId, thinking } = job;
+    return { id, description, status, model, text, startedAt, completedAt, sessionFile, tokens, cost, subagentType, sessionLeafId, thinking };
   }
 
   function overview() {
@@ -126,6 +171,13 @@ export default function (pi: ExtensionAPI) {
     return model && (await ctx.modelRegistry.getApiKeyAndHeaders(model)).ok ? model : undefined;
   }
 
+  function unsupportedThinking(model: SelectedModel, level: Thinking | undefined) {
+    if (level === undefined) return undefined;
+    const supported = getSupportedThinkingLevels(model);
+    return supported.includes(level) ? undefined
+      : `${model.provider}/${model.id} does not support thinking level ${level}. Supported levels: ${supported.join(", ")}.`;
+  }
+
   async function launch(job: Job, input: RunInput, ctx: ExtensionContext, model: SelectedModel, resume = false) {
     job.done = run(job, input, ctx, model, resume);
     overview();
@@ -137,20 +189,22 @@ export default function (pi: ExtensionAPI) {
     try {
       const agentDir = getAgentDir();
       const { cwd } = ctx;
-      const thinkingLevel = pi.getThinkingLevel();
+      const thinkingLevel = input.thinking ?? pi.getThinkingLevel();
+      const readOnly = job.subagentType === "Explore";
       const parentSession = ctx.sessionManager.getSessionFile();
       const parentId = ctx.sessionManager.getSessionId();
       const settingsManager = SettingsManager.inMemory(pi.getSettings(), { projectTrusted: ctx.isProjectTrusted() });
       const resourceLoader = new DefaultResourceLoader({
         cwd, agentDir, settingsManager,
-        extensionFactories: [createCodemodeExtension({ mode: "on" }), createToolSearchExtension(), createMcpExtension()],
+        extensionFactories: [createCodemodeExtension({ mode: "on" }), createToolSearchExtension(), createMcpExtension(),
+          ...(readOnly ? [trimReadOnlyPrompt(agentDir), limitWritesToScratch] : [])],
         extensionsOverride: base => ({ ...base, extensions: base.extensions.filter(extension => {
           try { return realpathSync(extension.resolvedPath) !== self; }
           catch { return true; }
         }) }),
         appendSystemPrompt: [
           "You are a child worker. Complete only the assigned task. Do not delegate further or open windows. Return a concise result with relevant file paths and evidence.",
-          ...(job.subagentType === "Explore" ? ["This task is read-only. Do not change files or run commands that change state."] : []),
+          ...(readOnly ? [`This task is read-only. Do not change files or run commands that change state. The one exception: you can write new files below ${scratchDir}, for example a report that the task asks for.`] : []),
         ],
       });
       await resourceLoader.reload();
@@ -165,9 +219,10 @@ export default function (pi: ExtensionAPI) {
       const { session, extensionsResult } = await createAgentSession({
         cwd, agentDir, settingsManager, resourceLoader, sessionManager,
         model, thinkingLevel,
-        ...(job.subagentType === "Explore" ? { tools: ["read", "bash", "grep", "find", "ls", "web_search", "web_fetch", "mcp__*"] } : {}),
+        ...(readOnly ? { tools: ["read", "write", "bash", "grep", "find", "ls", "web_search", "web_fetch", "mcp__*"] } : {}),
       });
       job.session = session;
+      job.thinking = session.thinkingLevel;
       job.sessionFile = sessionManager.getSessionFile();
       if (extensionsResult.errors.length) throw new Error(extensionsResult.errors.map(error => `${error.path}: ${error.error}`).join("\n"));
       session.subscribe(event => {
@@ -294,7 +349,7 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "Agent", label: "Subagent",
-    description: "Delegate a focused task to a fresh child context using the current profile and, by default, the parent model. Types: general-purpose or read-only Explore. Background by default; completion notifies you. Keep working instead of polling. No workflows, schedules, custom agents, nested delegation, inherited conversation, or worktree isolation. Children see the live checkout. Foreground uses the same job and waits.",
+    description: "Delegate a focused task to a fresh child context using the current profile and, by default, the parent model and thinking level. Types: general-purpose, or read-only Explore, which can write files only below /tmp and gets the repository instructions but no skills and no personal instructions, so put any rule or file path it needs in the prompt. Background by default; completion notifies you. Keep working instead of polling. No workflows, schedules, custom agents, nested delegation, inherited conversation, or worktree isolation. Children see the live checkout. Foreground uses the same job and waits.",
     parameters: Type.Object({
       prompt: Type.String({ description: "Self-contained task, context, permissions, and completion criteria." }),
       description: Type.String({ description: "Short task label for the overview." }),
@@ -302,12 +357,15 @@ export default function (pi: ExtensionAPI) {
       model: Type.Optional(Type.String({ description: "Exact available provider/modelId. Defaults to the parent's current model." })),
       run_in_background: Type.Optional(Type.Boolean({ default: true })),
       max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
+      thinking: thinkingParameter,
     }),
     async execute(_id, input, _signal, _update, ctx) {
       const expectedGeneration = generation;
       const model = await selectModel(input.model, ctx);
       if (closing || generation !== expectedGeneration) return rejected("The parent session changed before this child could start.");
       if (!model) return rejected(`No available child model: ${input.model ?? "parent model"}. Use an exact provider/modelId.`);
+      const unsupported = unsupportedThinking(model, input.thinking);
+      if (unsupported) return rejected(unsupported);
       if ([...jobs.values()].filter(job => job.status === "running").length >= 8) return rejected("Eight children are already running. Wait for one to finish.");
       const job: Job = { id: randomUUID().slice(0, 8), description: input.description, subagentType: input.subagent_type ?? "general-purpose", status: "running", model: `${model.provider}/${model.id}`, text: "", tokens: 0, cost: 0, startedAt: Date.now(), notify: input.run_in_background !== false };
       jobs.set(job.id, job);
@@ -317,12 +375,13 @@ export default function (pi: ExtensionAPI) {
 
   pi.registerTool({
     name: "resume_subagent", label: "Resume subagent",
-    description: "Continue a finished child by ID with a new message. Retains its conversation and tool scope. Defaults to the parent's current model. Background by default; foreground waits on the same run. Usage counters describe only the new run. Older records without saved tool scope cannot be resumed.",
+    description: "Continue a finished child by ID with a new message. Retains its conversation and tool scope. Defaults to the parent's current model and thinking level. Background by default; foreground waits on the same run. Usage counters describe only the new run. Older records without saved tool scope cannot be resumed.",
     parameters: Type.Object({
       agent_id: Type.String(), message: Type.String(),
       model: Type.Optional(Type.String({ description: "Exact available provider/modelId. Defaults to the parent's current model." })),
       run_in_background: Type.Optional(Type.Boolean({ default: true })),
       max_turns: Type.Optional(Type.Integer({ minimum: 1, maximum: 100, default: 20 })),
+      thinking: thinkingParameter,
     }),
     async execute(_id, input, _signal, _update, ctx) {
       const expectedGeneration = generation;
@@ -335,6 +394,8 @@ export default function (pi: ExtensionAPI) {
       if (closing || generation !== expectedGeneration || jobs.get(job.id) !== job) return rejected("The parent session changed before this child could resume.");
       if (jobs.get(job.id)?.status === "running") return rejected("This child has already resumed. Use steer_subagent instead.");
       if (!model) return rejected(`No available child model: ${input.model ?? "parent model"}. Use an exact provider/modelId.`);
+      const unsupported = unsupportedThinking(model, input.thinking);
+      if (unsupported) return rejected(unsupported);
       if ([...jobs.values()].filter(job => job.status === "running").length >= 8) return rejected("Eight children are already running. Wait for one to finish.");
       try {
         const root = realpathSync(path.join(getAgentDir(), "subagents"));

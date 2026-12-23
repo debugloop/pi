@@ -13,11 +13,11 @@ export default function (pi) {
   });
   pi.registerProvider("worker-fixture", {
     api: model.api, baseUrl: model.baseUrl, apiKey: "fixture-not-a-credential",
-    models: [model, { ...model, id: "worker-two" }],
+    models: [model, { ...model, id: "worker-two" }, { ...model, id: "thinker", reasoning: true }],
     streamSimple(currentModel, context, options) {
       const stream = createAssistantMessageEventStream();
       const state = globalThis[Symbol.for("local-subagent-tests")];
-      state.requests.push({ model: currentModel.id, messages: structuredClone(context.messages) });
+      state.requests.push({ model: currentModel.id, messages: structuredClone(context.messages), reasoning: options?.reasoning, system: JSON.stringify(context) });
       const prompt = context.messages.findLast(message => message.role === "user")?.content;
       const text = typeof prompt === "string" ? prompt : prompt?.filter(block => block.type === "text").map(block => block.text).join("\n") ?? "";
       const message = {
@@ -47,6 +47,10 @@ export default function (pi) {
           } else if ((text === "read" && !context.messages.some(message => message.role === "toolResult")) || text === "loop") {
             message.stopReason = "toolUse";
             message.content = [{ type: "toolCall", id: `read-${Date.now()}`, name: "read", arguments: { path: "sample.txt" } }];
+            stream.push({ type: "done", reason: "toolUse", message });
+          } else if (text.startsWith("write:") && context.messages.at(-1)?.role !== "toolResult") {
+            message.stopReason = "toolUse";
+            message.content = [{ type: "toolCall", id: `write-${Date.now()}`, name: "write", arguments: { path: text.slice(6), content: "report" } }];
             stream.push({ type: "done", reason: "toolUse", message });
           } else {
             const read = context.messages.findLast(message => message.role === "toolResult");

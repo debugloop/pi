@@ -44,7 +44,7 @@ async function harness(extraExtensions = []) {
   const context = { cwd: root, hasUI: true, model, sessionManager, isProjectTrusted: () => true, isIdle: () => state.busy !== true,
     modelRegistry: {
       getAvailable: () => [],
-      find: (provider, id) => provider === model.provider ? [model, { ...model, id: "worker-two" }, { ...model, id: "no-auth" }].find(model => model.id === id) : undefined,
+      find: (provider, id) => provider === model.provider ? [model, { ...model, id: "worker-two" }, { ...model, id: "no-auth" }, { ...model, id: "thinker", reasoning: true }].find(model => model.id === id) : undefined,
       getApiKeyAndHeaders: async model => ({ ok: model.id !== "no-auth" }),
     },
     ui: {
@@ -86,7 +86,7 @@ test("fresh SDK child inherits the current model and reads the live checkout", a
   assert.match(result.content[0].text, /fixture file content/);
   assert.equal(result.details.model, "worker-fixture/worker");
   assert.equal(result.details.tokens, 52);
-  for (const name of ["write", "edit"]) assert.ok(!h.state.toolsets[0].includes(name), name);
+  assert.ok(!h.state.toolsets[0].includes("edit"));
   assert.equal(result.usage, undefined);
   assert.equal(h.notifications.length, 0, "waiting must not also wake the parent");
   const child = SessionManager.open(result.details.sessionFile);
@@ -121,6 +121,74 @@ test("explicit models use exact IDs and request-time auth even with an empty ava
   assert.equal(h.state.requests.length, calls);
 });
 
+test("Explore children omit skills and personal instructions, general-purpose children keep them", async () => {
+  const h = await harness([path.join(here, "../../../optional-extensions/shared-agents/index.ts")]);
+  const shared = path.join(h.root, "shared"), skill = path.join(h.root, "profile/skills/fixture-skill");
+  await mkdir(shared);
+  await mkdir(skill, { recursive: true });
+  await writeFile(path.join(shared, "AGENTS.md"), "SHARED-RULES");
+  await writeFile(path.join(h.root, "profile/AGENTS.md"), "PROFILE-RULES");
+  await writeFile(path.join(h.root, "AGENTS.md"), "REPOSITORY-RULES");
+  await writeFile(path.join(skill, "SKILL.md"), "---\nname: fixture-skill\ndescription: SKILL-DESCRIPTION\n---\n");
+  const discovered = path.join(h.root, "discovered/late-skill");
+  await mkdir(discovered, { recursive: true });
+  await writeFile(path.join(discovered, "SKILL.md"), "---\nname: late-skill\ndescription: DISCOVERED-DESCRIPTION\n---\n");
+  const discoverer = path.join(h.root, "discover.ts");
+  await writeFile(discoverer, `export default pi => pi.on("resources_discover", () => ({ skillPaths: [${JSON.stringify(path.dirname(discovered))}] }));`);
+  h.settings.extensions.push(discoverer);
+  const previous = process.env.PI_SHARED_CONFIG_ROOT;
+  process.env.PI_SHARED_CONFIG_ROOT = shared;
+  cleanups.push(() => { if (previous === undefined) delete process.env.PI_SHARED_CONFIG_ROOT; else process.env.PI_SHARED_CONFIG_ROOT = previous; });
+  const markers = ["REPOSITORY-RULES", "SHARED-RULES", "PROFILE-RULES", "SKILL-DESCRIPTION", "DISCOVERED-DESCRIPTION"];
+  const seen = () => markers.filter(marker => h.state.requests.at(-1).system.includes(marker));
+  const explore = await h.start("explore", { subagent_type: "Explore", run_in_background: false });
+  assert.deepEqual(seen(), ["REPOSITORY-RULES"]);
+  await h.call("resume_subagent", { agent_id: explore.id, message: "again", run_in_background: false });
+  assert.deepEqual(seen(), ["REPOSITORY-RULES"]);
+  await h.start("general", { run_in_background: false });
+  assert.deepEqual(seen(), markers);
+});
+
+test("Explore children write only below /tmp, also through symlinks", async () => {
+  const h = await harness();
+  const scratch = await mkdtemp("/tmp/local-subagents-scratch-");
+  const outside = await mkdtemp(path.join(here, "outside-"));
+  for (const directory of [scratch, outside]) cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  await symlink(outside, path.join(scratch, "link"));
+  await symlink(path.join(outside, "dangling.txt"), path.join(scratch, "dangling.txt"));
+  const run = async (file, subagent_type = "Explore") => {
+    const { result } = await h.start(`write:${file}`, { subagent_type, run_in_background: false });
+    assert.equal(result.details.status, "completed");
+    const output = h.state.requests.at(-1).messages.findLast(message => message.role === "toolResult");
+    return { blocked: output.isError && /only below \/tmp/.test(JSON.stringify(output.content)), written: await readFile(path.resolve(h.root, file), "utf8").catch(() => undefined) };
+  };
+  assert.deepEqual(await run(path.join(scratch, "new/report.json")), { blocked: false, written: "report" });
+  for (const file of [path.join(outside, "direct.txt"), path.join(scratch, "link/linked.txt"), path.join(scratch, "dangling.txt"),
+    `${scratch}/../..${outside}/dots.txt`, "relative.txt"])
+    assert.deepEqual(await run(file), { blocked: true, written: undefined }, file);
+  assert.deepEqual(await run(path.join(outside, "general.txt"), "general-purpose"), { blocked: false, written: "report" });
+});
+
+test("thinking defaults to the parent, can be set per run, and rejects unsupported levels", async () => {
+  const h = await harness();
+  h.api.getThinkingLevel = () => "high";
+  const thinker = { model: "worker-fixture/thinker", run_in_background: false };
+  const inherited = await h.start("inherit", thinker);
+  assert.equal(inherited.result.details.thinking, "high");
+  assert.equal(h.state.requests.at(-1).reasoning, "high");
+  const low = await h.start("low", { ...thinker, thinking: "low" });
+  assert.equal(low.result.details.thinking, "low");
+  assert.equal(h.state.requests.at(-1).reasoning, "low");
+  const resumed = await h.call("resume_subagent", { ...thinker, agent_id: low.id, message: "more", thinking: "medium" });
+  assert.equal(resumed.details.thinking, "medium");
+  assert.equal(h.state.requests.at(-1).reasoning, "medium");
+  const calls = h.state.requests.length;
+  const rejected = await h.call("Agent", { ...thinker, prompt: "no call", description: "unsupported", thinking: "max" });
+  assert.equal(rejected.isError, true);
+  assert.match(rejected.content[0].text, /does not support thinking level max\. Supported levels: off, minimal, low, medium, high\./);
+  assert.equal(h.state.requests.length, calls);
+});
+
 test("resume retains conversation, session identity, and Explore scope across reload", async () => {
   const h = await harness();
   const first = await h.start("original assignment", { subagent_type: "Explore", model: "worker-fixture/worker-two", run_in_background: false });
@@ -137,7 +205,7 @@ test("resume retains conversation, session identity, and Explore scope across re
   assert.deepEqual(users.map(message => typeof message.content === "string" ? message.content : message.content.filter(block => block.type === "text").map(block => block.text).join("\n")), ["original assignment", "follow-up question"]);
   assert.equal(SessionManager.open(resumed.details.sessionFile).getSessionId(), firstSession.getSessionId());
   assert.equal(SessionManager.open(resumed.details.sessionFile).getHeader().parentSession, h.context.sessionManager.getSessionFile());
-  for (const tools of h.state.toolsets) for (const name of ["write", "edit", "Agent", "resume_subagent"]) assert.ok(!tools.includes(name), name);
+  for (const tools of h.state.toolsets) for (const name of ["edit", "Agent", "resume_subagent"]) assert.ok(!tools.includes(name), name);
   const again = await h.call("resume_subagent", { agent_id: first.id, message: "another follow-up", model: "worker-fixture/worker-two", run_in_background: false });
   assert.equal(again.details.model, "worker-fixture/worker-two");
   assert.equal(again.details.tokens, 26);

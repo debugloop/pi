@@ -106,7 +106,14 @@ provider fallback. Each new child has a fresh conversation and sees the live
 checkout, including uncommitted files.
 
 Use `general-purpose` for a focused task or `Explore` for read-only work.
-Explore omits the edit and write tools, but its shell is not a security sandbox.
+Explore omits the edit tool, and its write tool accepts only absolute paths below `/tmp`, for
+example for a report. Its shell has no such limit, so Explore is not a security sandbox.
+Explore also omits all skills, the profile `AGENTS.md`, and the shared `AGENTS.md`. It keeps
+the repository's own `AGENTS.md`. Put any other rule or file path that it needs in the prompt.
+
+Set `thinking` on `Agent` or `resume_subagent` to choose the thinking level for one run.
+The default is the parent's current level. The call fails if the child model does not support the level.
+
 The overview shows descriptions and status icons without IDs. Token counts,
 estimated costs, and decimal-second durations use a middle-dot separator.
 It shows active children and up to three finished rows. The next user prompt
