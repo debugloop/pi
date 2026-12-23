@@ -1,6 +1,6 @@
 ---
 name: diff
-description: Opens one window per diff target on the current niri workspace, each running diffbandit, or with "here" one diff in this Pi session's own terminal. A target is a pull request, a branch, a commit, a range, the working tree, or the staged changes, optionally limited to paths. Use on "/diff", or when the user wants to look at a PR, a branch, a commit or local changes in diffbandit.
+description: Opens one window per diff target on the current niri workspace, each running diffbandit review, or with "here" one diff in this Pi session's own terminal. A target is a pull request, a branch, a commit, a range, the working tree, or the staged changes, optionally limited to paths. Use on "/diff", or when the user wants to look at a PR, a branch, a commit or local changes in diffbandit.
 ---
 
 # Diffs in diffbandit
@@ -23,7 +23,7 @@ target it opens the working tree. Paths apply to every target.
 | Target | diffbandit gets |
 |---|---|
 | PR number or PR URL | the merge base with `origin/<base>`, against the head branch's worktree; without a worktree `origin/<base>...origin/<head>` |
-| `wip` | no revision: the working tree, with its commit panel |
+| `wip` | no revision: the working tree |
 | `staged` | `--cached` |
 | `a...b` or `a..b` | the range as given |
 | a branch name | the merge base with `origin/main`, against the branch's worktree; without a worktree `origin/main...<branch>` |
@@ -32,10 +32,14 @@ target it opens the working tree. Paths apply to every target.
 - `A...B` compares B with its merge base with A, so it shows only B's side, also when A moved on.
   `A..B` compares the two tips and shows A's new commits in reverse. (In `git log` the operators
   mean something else: there `...` is both sides.)
-- With a worktree, the right side is that working copy: the user can edit and leave comments for the
-  agent in place, and uncommitted changes show too. Without one, the review is read-only.
+- With a worktree, the right side includes its uncommitted changes. Native review panes are
+  read-only, with inline comments for the agent.
 - A stacked PR has its parent branch as base, so its window shows only its own commits.
 - For `wip` and `staged`, run the script from the worktree whose changes the user means.
+- The script opens local review directly. `<leader>a` adds or edits a comment, `<leader>Al` lists
+  comments, and `<leader>As` submits them. Comments go to the hcom agent that launched the diff,
+  even when it opened another agent's worktree. If that agent has stopped, the live agent in the reviewed
+  worktree is the fallback, or the user selects a target.
 - `open-window` opens the windows unfocused on the workspace of this session's window, and the focus
   goes back to where it was. Never rename, create or reorder workspaces.
 

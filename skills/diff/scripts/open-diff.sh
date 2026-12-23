@@ -20,13 +20,21 @@ done
 repo="$(git rev-parse --show-toplevel)"
 default_branch="$(git -C "$repo" symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null || echo origin/main)"
 
+# Desktop windows inherit Niri's environment, so pass the Pi agent's identity
+# with the command. The review can then prefer its launcher across worktrees.
+launcher="${HCOM_INSTANCE_NAME:-}"
+if [[ -z "$launcher" ]] && command -v hcom >/dev/null; then
+  launcher="$(hcom list self base_name 2>/dev/null || true)"
+fi
+
 dir="$repo"
 open() {
   local name="$1" task="$2"; shift 2
-  local args=("$@")
+  local args=(review "$@")
   ((${#paths[@]})) && args+=(-- "${paths[@]}")
-  if ((here)); then cd "$dir" && exec diffbandit "${args[@]}"; fi
-  echo "$name dir=$dir args=${args[*]} $(open-window --name "$name" --task "$task" --dir "$dir" -- diffbandit "${args[@]}")"
+  local command=(env "DIFFBANDIT_REVIEW_LAUNCHER=$launcher" diffbandit "${args[@]}")
+  if ((here)); then cd "$dir" && exec "${command[@]}"; fi
+  echo "$name dir=$dir args=${args[*]} $(open-window --name "$name" --task "$task" --dir "$dir" -- "${command[@]}")"
 }
 
 # The worktree that has the branch checked out, if any.
@@ -35,8 +43,8 @@ worktree_of() {
     awk -v ref="refs/heads/$1" '/^worktree /{w=substr($0, 10)} $0 == "branch " ref && !found {print w; found=1}'
 }
 
-# With a worktree on the branch, the right side is that working copy, so the user can edit and
-# comment in place. diffbandit then compares it with the merge base. Else a read-only range.
+# With a worktree on the branch, compare its working copy to the merge base so local edits
+# appear in the review. Otherwise compare the two revisions.
 open_branch() {
   local name="$1" base="$2" branch="$3" spec="$4" wt
   wt="$(worktree_of "$branch")"
