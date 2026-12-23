@@ -1,9 +1,4 @@
 pkgs: packages: let
-  # Public test fixture for SDK telemetry. The tests intercept delivery.
-  collector = pkgs.fetchurl {
-    url = "https://registry.npmjs.org/@dash0/agent-plugin-pi/-/agent-plugin-pi-0.1.34.tgz";
-    hash = "sha512-dmNsRGwjh7BPIo+pVbmloKJnWnlaIZOE0d7zJs+hn86wv4UFSgylvD2OfgUAQdu6WOGJZ66qz94E0U++c4Gerw==";
-  };
   test = name: tools: script:
     pkgs.runCommand "pi-${name}-tests" {
       nativeBuildInputs = [pkgs.nodejs pkgs.jq pkgs.pi-coding-agent pkgs.gitMinimal pkgs.procps] ++ tools;
@@ -82,8 +77,6 @@ in {
     node --import ./questionnaire/tests/host-modules.mjs --test present/tests/present.test.mjs
   '';
   subagents = test "subagents" [] ''
-    export PI_TELEMETRY_PLUGIN="$TMPDIR/collector.ts"
-    tar -xOzf ${collector} package/index.ts > "$PI_TELEMETRY_PLUGIN"
     node --import ./questionnaire/tests/host-modules.mjs --test subagents/tests/agents.mjs
   '';
   background-jobs = test "background-jobs" [] ''

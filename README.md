@@ -174,7 +174,7 @@ flowchart LR
   Child -->|Own usage and parent ID| Collector
 ```
 
-Run the SDK tests with the installed collector:
+Run the SDK tests, with a telemetry plugin if you use one:
 
 ```sh
 PI_PACKAGE_ROOT=<installed-pi-package-directory> \
@@ -185,7 +185,8 @@ PI_TELEMETRY_PLUGIN="/path/to/collector/index.ts" \
 
 The telemetry test uses synthetic calls and captures envelopes before delivery.
 It does not send source code or telemetry to a remote service. Without
-`PI_TELEMETRY_PLUGIN`, that test is skipped.
+`PI_TELEMETRY_PLUGIN`, that test is skipped. The flake checks of this repository skip it.
+A configuration that installs a telemetry plugin can run it in its own checks.
 
 ## Questions
 
