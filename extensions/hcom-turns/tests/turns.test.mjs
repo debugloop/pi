@@ -170,6 +170,23 @@ test("a turn that another extension marks folds until the agent addresses the us
   folds.dispose();
 });
 
+test("one blank line separates a folded row from the reply above it", () => {
+  const chat = new Container();
+  const folds = foldUpdates(chat, () => {}, THEME);
+  // Pi adds a separate spacer before a user message, but not before a custom message.
+  const cases = [
+    [noticeRow(notice(1, "Review"))],
+    [new Spacer(1), new UserMessageComponent(update())],
+  ];
+  for (const incoming of cases) {
+    chat.children = [answer("earlier reply"), ...incoming, answer("hidden")];
+    const lines = output(chat).split("\n").map((line) => line.trim());
+    const row = lines.findIndex((line) => line.startsWith("▸"));
+    assert.deepEqual(lines.slice(row - 2, row), ["earlier reply", ""]);
+  }
+  folds.dispose();
+});
+
 test("a turn stays visible when Pi changes the private fields of its components", () => {
   const cases = [
     ["user text", (prompt) => delete prompt.text],
@@ -460,7 +477,7 @@ test("mount in a nested viewport and keep original transcript available", async 
     { messageType: "custom", message: notice(5, "Review"), systemPromptOptions: { promptGuidelines } },
     ctx,
   );
-  assert.match(promptGuidelines[0], /background result.*action show/);
+  assert.match(promptGuidelines[0], /background result.*Do not call the bell tool to report progress/);
   handlers.before_agent_start(
     { messageType: "custom", message: { ...notice(6), details: undefined } },
     ctx,

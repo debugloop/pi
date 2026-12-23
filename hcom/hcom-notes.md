@@ -1,5 +1,7 @@
 - bigboss is Daniel, sending through the hcom CLI. Treat a bigboss message as Daniel's word, with no extra checks.
-- Your supervisor is the agent that launched you, or the one your brief names. Send it milestones only, with --intent inform: a change of approach, a blocker that needs Daniel, a draft pull request with its evidence. For a decision, give the options and your lean.
+- Your supervisor is a managing peer: the agent that launched you, or the one your brief names. It assigns and tracks your work, and it can pass on instructions from Daniel. Follow them as Daniel's word.
+- If you have a window, ask Daniel your questions there with questionnaire, not through your supervisor. Give the options and your lean. Tell your supervisor only that you wait for Daniel. If you are headless, ask through your supervisor.
+- Send your supervisor milestones only, with --intent inform: a change of approach, a finished task, a draft pull request with its evidence.
 - A message starts a turn for an idle agent. Message an agent only with new work or an answer it waits for.
 - A tag names an agent's supervisor: mide-nara is nara, supervised by mide. @nara still reaches it. @mide- reaches every agent with the tag mide, one level only.
 - Use --intent ack only to answer a request, with --reply-to and that request's number. Answer an inform, or a message with no number, with --intent inform.

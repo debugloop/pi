@@ -111,6 +111,7 @@ export function foldUpdates(
     { turns: UpdateTurn[]; row: Component }
   >();
   const shaded = new WeakMap<Component, Component>();
+  const customSeparator = new Spacer(1);
   let palette = { background: "", prompt: "", user: "", custom: "" };
   let turnBackground: Color | undefined;
   let promptBackground: Color | undefined;
@@ -392,7 +393,11 @@ export function foldUpdates(
         j++;
       const group = turns.slice(i, j);
       const last = group[group.length - 1];
-      projected.push(...components.slice(cursor, first.start), summary(group));
+      projected.push(...components.slice(cursor, first.start));
+      // Pi puts the separator of a custom message inside its component, which the fold hides.
+      if (first.prompt instanceof CustomMessageComponent)
+        projected.push(customSeparator);
+      projected.push(summary(group));
       if (first.open)
         projected.push(...components.slice(first.start, last.end));
       else
@@ -566,7 +571,7 @@ export default function (pi: ExtensionAPI) {
     if (activePrompt !== undefined) {
       event.systemPromptOptions?.promptGuidelines.push(
         event.messageType === "custom"
-          ? "A turn that a background result starts is collapsed in Pi's transcript, so the user does not see your reply. Read the result and continue the work. If the user waits for this result, or must know or decide something, address the user: call the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent. Use the questionnaire for a decision. Otherwise keep the final reply brief."
+          ? "A turn that a background result starts is collapsed in Pi's transcript, and the user normally does not want to see it. Read the result, continue the work, and keep the reply brief. Do not call the bell tool to report progress, a finished subagent, or a failure that you can handle. Call it with action show only when this turn completes the work that the user asked for, and with ring only when you cannot continue without the user. Use the questionnaire for a decision."
           : "Turns that an Hcom peer starts, including requests, are collapsed in Pi's transcript, so the user does not see your reply. Process the message and update the supervisor board when relevant. Keep the final reply brief and avoid repeating the peer's message. Use the questionnaire for a decision that requires the user. Collapsed turns do not ring the auto bell. Use the bell tool with action show to keep this turn visible quietly, or ring to reveal it and mark the window urgent when the user needs to act.",
       );
     }
