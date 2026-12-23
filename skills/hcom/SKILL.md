@@ -131,7 +131,7 @@ when its agent exits. A Kitty the user opened keeps its shell.
 
 A supervisor that launches agents for a task closes them when the task no longer needs them.
 An agent whose work is done, or handed to the PR babysitter, tells its supervisor and offers to exit.
-Before it exits it removes its l0cal-next instance and its background jobs. It keeps its worktree:
+Before it exits it removes its local test stack and its background jobs. It keeps its worktree:
 the user removes old worktrees.
 
 1. Wait until the agent is idle. A report over hcom does not end its turn: it can still run tools or
